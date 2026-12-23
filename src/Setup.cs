@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Архолос 2.0 - русская сборка: установка")]
 [assembly: AssemblyProduct("Архолос 2.0 - русская сборка")]
-[assembly: AssemblyVersion("1.0.0.2")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
+[assembly: AssemblyVersion("1.0.0.3")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
 
 class Item { public string Path, Sha; public long Size; }
 
@@ -432,7 +432,7 @@ class MainForm : Form
     readonly Engine eng = new Engine();
     readonly TextBox path = new TextBox();
     readonly Button browse = Ui.Plain(new Button()), go = Ui.Main(new Button()), remove = Ui.Plain(new Button()), close = Ui.Plain(new Button()), more = Ui.Plain(new Button()),
-        gfx = Ui.Plain(new Button()), sound = Ui.Plain(new Button()), menu = Ui.Plain(new Button()), play = Ui.Main(new Button()), renew = Ui.Plain(new Button());
+        gfx = Ui.Plain(new Button()), sound = Ui.Plain(new Button()), menu = Ui.Plain(new Button()), play = Ui.Main(new Button()), renew = Ui.Plain(new Button()), again = Ui.Plain(new Button());
     readonly Label head = new Label(), hint = new Label(), state = new Label();
     readonly ProgressBar bar = new ProgressBar();
     readonly bool uninstallMode;
@@ -466,6 +466,7 @@ class MainForm : Form
         more.Text = "Дополнения"; more.SetBounds(600, 526, 146, 38);
         gfx.Text = "Графика"; gfx.SetBounds(754, 526, 124, 38);
         go.SetBounds(908, 526, 180, 38);
+        again.Text = "Переустановить"; again.SetBounds(600, 573, 146, 34);
         menu.Text = "В меню"; menu.SetBounds(600, 526, 146, 38);
         play.Text = "Играть"; play.SetBounds(908, 526, 180, 38);
         remove.Text = "Удалить мод"; remove.SetBounds(600, 616, 146, 34);
@@ -474,10 +475,10 @@ class MainForm : Form
         close.SetBounds(984, 616, 104, 34);
         path.Anchor = browse.Anchor = head.Anchor = hint.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         state.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
-        foreach (var x in new Control[] { bar, more, gfx, go, menu, play, remove, renew, sound, close }) x.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        foreach (var x in new Control[] { bar, more, gfx, again, go, menu, play, remove, renew, sound, close }) x.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         foreach (var l in new[] { head, hint, state }) { l.BackColor = Color.Transparent; l.ForeColor = Ui.Ink; l.UseMnemonic = false; }
         path.BackColor = Color.FromArgb(34, 28, 28); path.ForeColor = Ui.Ink; path.BorderStyle = BorderStyle.FixedSingle;
-        Controls.AddRange(new Control[] { head, hint, path, browse, state, bar, more, gfx, go, menu, play, remove, renew, sound, close });
+        Controls.AddRange(new Control[] { head, hint, path, browse, state, bar, more, gfx, again, go, menu, play, remove, renew, sound, close });
 
         browse.Click += delegate
         {
@@ -490,11 +491,12 @@ class MainForm : Form
         more.Click += delegate { Start(Job.Plugins); };
         gfx.Click += delegate { Start(Job.Graphics); };
         renew.Click += delegate { if (plan != null && plan.Any) Start(Job.Update); else CheckNews(true); };
+        again.Click += delegate { Start(Job.Base); };
         menu.Click += delegate { Home(); };
         play.Click += delegate { Play(); };
         close.Click += delegate { Close(); };
         sound.Click += delegate { Music.Toggle(); Note(); };
-        Shown += delegate { ActiveControl = go.Visible && go.Enabled ? go : close; if (sound.Visible) Music.Start(); Note(); if (renew.Visible) CheckNews(false); };
+        Shown += delegate { ActiveControl = First.Visible && First.Enabled ? First : close; if (sound.Visible) Music.Start(); Note(); if (renew.Visible) CheckNews(false); };
         FormClosed += delegate { Music.Stop(); };
         FormClosing += (s, e) =>
         {
@@ -530,11 +532,14 @@ class MainForm : Form
         head.Text = uninstallMode ? "Удаление мода" : "Установка мода"; head.ForeColor = Ui.Ink; hint.Text = hintText;
         go.Text = uninstallMode ? "Удалить" : "Установить"; close.Text = "Выход"; close.Enabled = true;
         path.Visible = browse.Visible = go.Visible = path.Enabled = remove.Enabled = true; browse.Enabled = !uninstallMode;
-        menu.Visible = play.Visible = bar.Visible = false; bar.Value = 0;
+        menu.Visible = play.Visible = again.Visible = bar.Visible = false; bar.Value = 0;
         renew.Visible = !uninstallMode && Updater.On;
         AcceptButton = go;
         Recheck();
     }
+
+    // Главная (красная) кнопка: ставить или обновлять есть что — go, мод уже свежий — «Играть»
+    Button First { get { return go.Visible ? go : play.Visible ? play : more; } }
 
     void Recheck()
     {
@@ -562,19 +567,22 @@ class MainForm : Form
         bool same = src != null && have == src.Mod.ToString(), newer = src != null && Version.TryParse(have, out x) && Version.TryParse(src.Mod.ToString(), out y) && x > y;
         bool part = PartOnly(src);
         head.Text = inst ? "Архолос 2.0 уже установлен" : src != null || Updater.On ? "Установка мода" : "Дополнения Архолоса 2.0";
-        go.Visible = src != null || !inst && Updater.On;
-        AcceptButton = go.Visible ? go : more;
+        again.Visible = inst && (same || newer);
+        go.Visible = !again.Visible && (src != null || !inst && Updater.On);
+        play.Visible = inst && !go.Visible && err == null;
+        play.Enabled = true; again.Enabled = err == null;
+        AcceptButton = First;
         string upd = more.Visible && err == null ? AddonSet.Updates(g) : "";
-        go.Text = inst ? (same || newer ? "Переустановить" : "Обновить мод") : AddonSet.Available ? "Далее" : "Установить";
+        go.Text = inst ? "Обновить мод" : AddonSet.Available ? "Далее" : "Установить";
         more.Enabled = gfx.Enabled = err == null;
         if (src == null && !inst && checking) Say("Узнаю, что нужно скачать...", Ui.Ink);
         else if (err != null) Say(err, Ui.Bad);
         else if (warn != null) Say(warn, Ui.Warn);
         else if (upd != "" && (same || src == null)) Say("Можно обновить: " + upd + ". Откройте «Дополнения» или «Графика» и нажмите «Применить».", Ui.Good);
-        else if (src == null && !more.Visible) Say("Здесь стоит сборка " + have + ".", Ui.Good);
-        else if (src == null) Say("Дополнения свежие. Добавить или убрать их можно кнопкой «Дополнения».", Ui.Good);
+        else if (src == null && !more.Visible) Say("Мод установлен, сборка " + have + ". Можно играть.", Ui.Good);
+        else if (src == null) Say("Мод установлен. Можно играть.", Ui.Good);
         else if (!inst) Say("Папка подходит, можно устанавливать.", Ui.Good);
-        else if (same) Say("Можно изменить дополнения и графику, переустановить мод или удалить его.", Ui.Good);
+        else if (same) Say(plan != null && !plan.Any ? "Мод установлен, версия свежая. Можно играть." : "Мод установлен. Можно играть.", Ui.Good);
         else if (part) Say("Здесь стоит сборка " + have + ".", Ui.Good);
         else if (newer) Say("Здесь стоит сборка " + have + ", а в папке data - прежняя, " + src.Mod + ". Переустановка вернёт её.", Ui.Warn);
         else Say("Здесь стоит " + (have == "" ? "наша первая сборка" : "сборка " + have) + (src == Updater.News ? ", вышла " : ", в пакете - ") + src.Mod + ". «Обновить мод» заменит файлы мода. Сохранения, плагины и настройки останутся.", Ui.Good);
@@ -621,7 +629,7 @@ class MainForm : Form
         {
             foreach (var x in under) x.Visible = true;
             Controls.Remove(p); p.Dispose();
-            AcceptButton = go.Visible ? go : more; CancelButton = null;
+            AcceptButton = First; CancelButton = null;
             if (yes) ok(); else if (back != null) back();
         };
         p.Dock = DockStyle.Fill;
@@ -683,7 +691,7 @@ class MainForm : Form
     void Run(string g, Job job, List<Addon> add, string api)
     {
         busy = true; eng.Cancel = false;
-        path.Enabled = browse.Enabled = go.Enabled = remove.Enabled = more.Enabled = gfx.Enabled = renew.Enabled = false; bar.Visible = true;
+        path.Enabled = browse.Enabled = go.Enabled = remove.Enabled = more.Enabled = gfx.Enabled = renew.Enabled = play.Enabled = again.Enabled = false; bar.Visible = true;
         close.Text = job == Job.Remove ? "Выход" : "Отмена"; close.Enabled = job != Job.Remove;
         Say(job == Job.Remove ? "Удаление..." : "Подготовка...", Ui.Ink);
         var th = new Thread(() =>
@@ -731,7 +739,7 @@ class MainForm : Form
         head.Text = job == Job.Remove ? "Мод удалён" : job == Job.Plugins ? "Дополнения готовы" : job == Job.Graphics ? "Графика изменена" : "Мод установлен";
         head.ForeColor = Ui.Good;
         hint.Text = job == Job.Remove ? "Сохранения остались в папке игры." : "Папка: " + g;
-        path.Visible = browse.Visible = go.Visible = remove.Visible = more.Visible = gfx.Visible = renew.Visible = bar.Visible = false;
+        path.Visible = browse.Visible = go.Visible = remove.Visible = more.Visible = gfx.Visible = renew.Visible = again.Visible = bar.Visible = false;
         Say(job == Job.Remove ? "" : "В окне запуска выберите один из пунктов «Архолос 2.0». Позже игру запускает System\\GothicStarter.exe."
               + (job == Job.Base ? "\r\n\r\nПервый запуск дольше обычного: до меню может пройти минута-две, первая загрузка мира тоже небыстрая. Игра не зависла, потом будет быстрее." : "")
               + (job == Job.Graphics ? "\r\n\r\nПервый запуск после смены графики тоже дольше: рендер готовит шейдеры." : ""), Ui.Ink);

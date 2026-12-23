@@ -299,12 +299,20 @@ class AddonSet
         GetPrivateProfileString("Display", "GraphicsAPI", "D3D11", b, 32, GdIni(g));
         return Apis.FirstOrDefault(x => x.Equals(b.ToString().Trim(), StringComparison.OrdinalIgnoreCase)) ?? "D3D11";
     }
-    // Сменить режим. Настройки у режимов разные (после DirectX 12 в DirectX 11 темно), поэтому файл настроек — с нуля
+    // Сменить режим. Настройки у режимов разные (после DirectX 12 в DirectX 11 темно), поэтому файл настроек — с нуля.
+    // Свои значения для DirectX 12 и Vulkan GD3D11 ставит, только когда файла нет вовсе, а строка GraphicsAPI его создаёт. Поэтому пишем
+    // то же, что его кнопка Reset Settings: ApplyDx12Defaults и ключи, которые без строки в файле читаются иначе (сборка 72b400033).
+    // Отличия — по просьбе USER: Tone Mapping — Simple (4), а не ACES Fitted (5); автоэкспозиция выключена (0, а не 0.65)
+    static readonly string[] Modern = { "General|EnableHDR|1", "General|HDRToneMap|4", "General|AutoExposureStrength|0", "General|EnableBloom|1", "General|SunLightStrength|2", "Shadows|ShadowStrength|0.15",
+        "Debug|ThreadedShadowCulling|1", // на NVIDIA он выключит сам: миграция 2, пока нет SettingsVersion
+        "General|ChangeToMode|2", "Shadows|PointlightShadows|2", "Display|TextureQuality|1024", "Display|WindQuality|1", "Display|WaterWaves|1", "SMAA|SharpenFactor|0.2" };
     public static void SetApi(string g, string api)
     {
         if (api == null || api == GetApi(g) || !Directory.Exists(Path.GetDirectoryName(GdIni(g)))) return;
         Engine.Del(GdIni(g));
+        if (api == "D3D11") return; // файла нет — это он и есть, со своими умолчаниями
         WritePrivateProfileString("Display", "GraphicsAPI", api, GdIni(g));
+        foreach (string s in Modern) { var k = s.Split('|'); WritePrivateProfileString(k[0], k[1], k[2], GdIni(g)); }
     }
 
     // Рендер снят: в его папке не должно остаться ничего, что подхватит другой. ZENResources — от самого мода

@@ -1,0 +1,840 @@
+// Установщик «Архолос 2.0 — русская сборка». Реестр не читает и не пишет, ярлыков не создаёт.
+// Рядом: bin\7z.exe + bin\7z.dll, папки data (база, pack_data.py) и addons (дополнения, Addons.cs); чего нет — качает из релиза (Update.cs). Он же — Archolos2_RU\Uninstall.exe в папке игры.
+// Сборка: build.ps1 (csc из .NET Framework 4.x, C# 5). Тест без окна:
+//   Setup.exe /silent /dir:"<игра>" [/uninstall] [/addons:<Id,Id|none>] [/onlyaddons] [/api:<D3D11|D3D12|Vulkan>] [/log:"<файл>"]   код 0 — успех
+//   Setup.exe /silent /update [/dir:"<игра>"] [/log:…] — обновления из сети (Update.cs)
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Архолос 2.0 - русская сборка: установка")]
+[assembly: AssemblyProduct("Архолос 2.0 - русская сборка")]
+[assembly: AssemblyVersion("1.0.0.0")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
+
+class Item { public string Path, Sha; public long Size; }
+
+class SetupError : Exception { public SetupError(string m) : base(m) { } }
+
+// Вся работа с файлами. Без окон — чтобы проверять из командной строки.
+class Engine
+{
+    public const string Own = "Archolos2_RU", Tmp = "convert"; // Tmp — рабочая папка патча внутри Own
+    const string MarkerName = "installed.txt";
+    static readonly Encoding Utf8 = new UTF8Encoding(true);
+
+    public readonly List<Item> Items = new List<Item>(); // состав пакета
+    readonly List<Item> all = new List<Item>();           // всё, что убирает удаление: пакет, база v1, конвертер, патчи
+    public long Total;
+    public readonly string Ver;                            // версия пакета — строка «#…» в files.txt
+    public volatile bool Cancel;
+
+    public Engine()
+    {
+        Ver = Load("files.txt", Items);
+        foreach (var it in Items) Total += it.Size;
+        Load("extra.txt", all);
+    }
+
+    static string Load(string res, List<Item> to)
+    {
+        string ver = "";
+        var st = Assembly.GetExecutingAssembly().GetManifestResourceStream(res);
+        if (st == null) return ver;
+        using (var r = new StreamReader(st, Encoding.UTF8))
+        {
+            string l;
+            while ((l = r.ReadLine()) != null)
+            {
+                if (l.StartsWith("#")) { ver = l.Substring(1).Trim(); continue; }
+                int i = l.IndexOf('|');
+                if (i < 0) continue;
+                var it = new Item { Size = long.Parse(l.Substring(0, i)), Path = l.Substring(i + 1) };
+                to.Add(it);
+            }
+        }
+        return ver;
+    }
+
+    // Последняя папка — folder.txt рядом с установщиком. Нельзя записать (диск только для чтения) — просто не запомним.
+    static string Memo { get { return Path.Combine(ExeDir, "folder.txt"); } }
+    public static string Recall()
+    {
+        for (int i = 0; i < 20; i++) // до 2 с; File.Exists не спрашиваем: на занятый файл он тоже отвечает «нет»
+            try
+            {
+                string d = File.ReadAllText(Memo, Utf8).Trim();
+                return d.Length > 0 && Directory.Exists(d) ? d : "";
+            }
+            catch (FileNotFoundException) { break; }
+            catch (IOException) { Thread.Sleep(100); }
+            catch (UnauthorizedAccessException) { Thread.Sleep(100); }
+        return "";
+    }
+    public static void Remember(string g)
+    {
+        try { if (g == null) Del(Memo); else File.WriteAllText(Memo, g, Utf8); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    // Что стоит в папке: "" — первая версия сборки (она метки версии не ставила)
+    public static string Installed(string g)
+    {
+        string f = Path.Combine(OwnDir(g), "patch.txt");
+        return File.Exists(f) ? File.ReadAllText(f, Utf8).Trim() : "";
+    }
+
+    public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
+    public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
+
+    // База рядом с установщиком: data\data.txt и все архивы из него (здесь — по размеру, суммы — при установке). null — нет или неполная
+    static Manifest local; static bool localRead;
+    static Manifest Local
+    {
+        get
+        {
+            if (!localRead)
+            {
+                localRead = true;
+                try { local = Manifest.Parse(File.ReadAllText(Path.Combine(DataDir, "data.txt"), Utf8)); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (SetupError) { }
+            }
+            return local != null && local.Packs.Count > 0 && local.Packs.TrueForAll(p => Len(Path.Combine(DataDir, p.File)) == p.Size) ? local : null;
+        }
+    }
+
+    // Откуда ставить базу: из папки data, нет её — из релиза. В игре уже новее, чем в data, — тоже из релиза. null — неоткуда
+    public static Manifest Source(string g)
+    {
+        var a = Local;
+        var b = Updater.News != null && Updater.News.Packs.Count > 0 ? Updater.News : null;
+        if (a == null || b == null) return a ?? b;
+        Version v;
+        return IsInstalled(g) && Version.TryParse(Installed(g), out v) && v > a.Mod ? b : a;
+    }
+
+    // Файлы, о которых установщик не знает, не уберёт и удаление — такие не ставим
+    public void Fit(Manifest m)
+    {
+        foreach (var p in m.Packs)
+            foreach (var f in p.Files)
+                if (!all.Exists(x => x.Path.Equals(f.Path, StringComparison.OrdinalIgnoreCase)))
+                    throw new SetupError("Файлы мода новее установщика. Сначала обновите его: кнопка «Скачать обновления» или новый Setup.exe.");
+    }
+
+    // Хватит ли места: load — скачать в папку установщика, put — распаковать в папку игры g. null — хватит
+    public static string Room(string g, long load, long put)
+    {
+        try
+        {
+            string a = Path.GetPathRoot(ExeDir), b = Path.GetPathRoot(g ?? ExeDir);
+            bool one = string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            return Room(a, one ? Math.Max(load, load + put) : load, one && load > 0 && put > 0 ? string.Format(" ({0:0.0} скачать и {1:0.0} распаковать)", load / 1e9, put / 1e9) : "")
+                ?? (one ? null : Room(b, put, ""));
+        }
+        catch (ArgumentException) { return null; } // сетевая папка — место не узнать
+    }
+    static string Room(string disk, long need, string why)
+    {
+        if (need <= 0) return null;
+        long have = new DriveInfo(disk).AvailableFreeSpace;
+        need += 200L << 20;
+        return have >= need ? null : string.Format("Мало места на диске {0}: нужно {1:0.0} ГБ{2}, свободно {3:0.0} ГБ.", disk, need / 1e9, why, have / 1e9);
+    }
+    public static string OwnDir(string g) { return Path.Combine(g, Own); }
+    static string BackupDir(string g) { return Path.Combine(OwnDir(g), "backup"); }
+    static string Marker(string g) { return Path.Combine(OwnDir(g), MarkerName); }
+    public static bool IsInstalled(string g) { return File.Exists(Marker(g)); }
+
+    public static long Len(string f) { return File.Exists(f) ? new FileInfo(f).Length : -1; }
+
+    // Папка игры из того, что выбрал пользователь (мог указать System)
+    public static string Normalize(string p)
+    {
+        try
+        {
+            p = Path.GetFullPath(p.Trim().Trim('"')).TrimEnd('\\');
+            if (p.EndsWith(":")) p += "\\";
+            if (string.Equals(Path.GetFileName(p), "System", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(p, "Gothic2.exe")))
+                p = Path.GetDirectoryName(p);
+            return p;
+        }
+        catch { return p; }
+    }
+
+    // null — ставить можно; иначе причина. warn — не мешает установке.
+    public string Check(string g, out string warn)
+    {
+        warn = null;
+        if (string.IsNullOrEmpty(g) || !Directory.Exists(g)) return "Выберите папку с Готикой 2.";
+        string sys = Path.Combine(g, "System");
+        if (!File.Exists(Path.Combine(sys, "Gothic2.exe"))) return "В этой папке нет System\\Gothic2.exe - это не Готика 2.";
+        if (!File.Exists(Path.Combine(g, "Data\\Worlds_Addon.vdf"))) return "Нет Data\\Worlds_Addon.vdf - нужна Готика 2 с дополнением «Ночь Ворона».";
+        // Ванильный Shw32.dll — 124 КБ, у Union 1.0m — 4,4 МБ
+        if (Len(Path.Combine(sys, "Shw32.dll")) < 1000000 || !File.Exists(Path.Combine(g, "Data\\Union.vdf")))
+            return "Не найден Union. Сначала установите Union 1.0m в эту папку.";
+        if (!File.Exists(Path.Combine(sys, "GothicStarter.exe"))) return "Нет System\\GothicStarter.exe - без него мод не запустить.";
+        if (!IsInstalled(g) && File.Exists(Path.Combine(sys, "KmLib.dll")))
+            return "Здесь уже стоит другой Архолос. Выберите чистую Готику, чтобы его не испортить.";
+        var src = Source(g);
+        if (src == null && !IsInstalled(g))
+            return Updater.On ? "Файлов мода рядом с установщиком нет, их нужно скачать, а связи с сервером нет. Проверьте интернет и нажмите «Проверить обновления»."
+                              : "Сборки в этой папке нет. Этот пакет только обновляет дополнения - сначала поставьте полную сборку.";
+        // Уже стоит — место спросит сама переустановка: менять дополнения можно и без него
+        string no = src == null || IsInstalled(g) ? null : Space(g, src);
+        if (no != null) return no;
+        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string s32 = Path.Combine(win, Directory.Exists(Path.Combine(win, "SysWOW64")) ? "SysWOW64" : "System32");
+        if (!File.Exists(Path.Combine(s32, "msvcp140.dll")) || !File.Exists(Path.Combine(s32, "vcruntime140.dll")))
+            warn = "Не найден Microsoft Visual C++ 2015-2022 (x86). Без него игра не запустится - установите его с сайта Microsoft.";
+        else if (!IsInstalled(g) && Directory.Exists(Path.Combine(g, "Data\\Plugins")) && Directory.GetFiles(Path.Combine(g, "Data\\Plugins"), "*.vdf").Length > 0)
+            warn = "В папке есть другие плагины. С модом они не проверялись.";
+        return null;
+    }
+
+    string Space(string g, Manifest src)
+    {
+        long need = 0;
+        foreach (var p in src.Packs) need += p.Bytes;
+        // Прежние файлы сборки удаляются до распаковки — их место тоже считаем
+        if (IsInstalled(g))
+            foreach (var it in all)
+                foreach (string f in Places(g, it.Path)) need -= Math.Max(0, Len(f));
+        return Room(g, Updater.ToLoad(src.Packs), need);
+    }
+
+    public static bool CanWrite(string g)
+    {
+        try
+        {
+            string f = Path.Combine(g, "System\\a2ru_test_" + Process.GetCurrentProcess().Id + ".tmp");
+            File.WriteAllText(f, "");
+            File.Delete(f);
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException) { return false; }
+    }
+
+    public static void EnsureNotRunning(string g)
+    {
+        foreach (string n in new[] { "Gothic2.exe", "KmLib.dll", "BinkW32.dll", "GothicStarter.exe" })
+        {
+            string f = Path.Combine(g, "System", n);
+            if (!File.Exists(f)) continue;
+            try
+            {
+                if ((File.GetAttributes(f) & FileAttributes.ReadOnly) != 0) File.SetAttributes(f, FileAttributes.Normal);
+                using (File.Open(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+            }
+            catch (IOException) { throw new SetupError("Файл " + n + " занят. Закройте игру и GothicStarter и повторите."); }
+        }
+    }
+
+    // Стартер на время игры переносит тома modvdf -> Data: файл может лежать в любом из двух мест
+    public static IEnumerable<string> Places(string g, string rel)
+    {
+        yield return Path.Combine(g, rel);
+        const string mv = "Data\\modvdf\\";
+        if (rel.StartsWith(mv, StringComparison.OrdinalIgnoreCase))
+            yield return Path.Combine(g, "Data", rel.Substring(mv.Length));
+    }
+
+    public static void Del(string f)
+    {
+        for (int i = 0; File.Exists(f); i++)
+            try { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); return; }
+            catch (Exception e) // Uninstall.exe ещё завершается, антивирус проверяет файл: до 3 с
+            {
+                if (i >= 15 || !(e is IOException || e is UnauthorizedAccessException)) throw;
+                Thread.Sleep(200);
+            }
+    }
+
+    static void DelEmpty(string d)
+    {
+        if (Directory.Exists(d) && Directory.GetFileSystemEntries(d).Length == 0) Directory.Delete(d);
+    }
+
+    public void Install(string g, Action<int, string> progress)
+    {
+        string warn, err = Check(g, out warn);
+        if (err != null) throw new SetupError(err);
+        string z = Path.Combine(ExeDir, "bin\\7z.exe");
+        var src = Source(g);
+        if (src == null || !File.Exists(z)) throw new SetupError("Рядом с Setup.exe нет папки data или bin. Скачайте или распакуйте пакет целиком.");
+        Fit(src);
+        if ((err = Space(g, src)) != null) throw new SetupError(err);
+        if (!CanWrite(g)) throw new SetupError("Нет прав на запись в папку игры.");
+        EnsureNotRunning(g);
+        progress(0, "Подготовка...");
+        // До удаления прежних файлов всё должно лежать рядом и сойтись по суммам
+        var arcs = Updater.Fetch(src.Packs, progress, () => Cancel);
+        EnsureNotRunning(g); // загрузка долгая, игру могли запустить
+        var pack = new List<Item>();
+        long total = 1, ready = 0;
+        foreach (var p in src.Packs) { pack.AddRange(p.Files); total += p.Bytes; }
+
+        bool again = IsInstalled(g);
+        Directory.CreateDirectory(OwnDir(g));
+        // Метка ставится до копирования: прерванную установку уберёт обычное удаление
+        if (!again)
+        {
+            var saved = new List<string>();
+            foreach (var it in pack)
+            {
+                string f = Path.Combine(g, it.Path);
+                if (!File.Exists(f)) continue;
+                string b = Path.Combine(BackupDir(g), it.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(b));
+                File.Copy(f, b, true);
+                saved.Add(it.Path);
+            }
+            File.WriteAllLines(Marker(g), saved.ToArray(), Utf8);
+        }
+        try
+        {
+            foreach (var it in all)
+                foreach (string f in Places(g, it.Path)) Del(f);
+            for (int i = 0; i < arcs.Count; i++)
+            {
+                long b = src.Packs[i].Bytes;
+                Extract(z, arcs[i], g, (p, m) => progress((int)((ready + b * p / 100) * 100 / total), "Распаковка файлов..."), () => Cancel);
+                ready += b;
+            }
+            foreach (var it in pack)
+                if (Len(Path.Combine(g, it.Path)) != it.Size)
+                    throw new SetupError("Файл распакован не полностью: " + it.Path);
+            AddonSet.SetFov(g);
+            PutUninstaller(g);
+        }
+        catch
+        {
+            progress(0, "Возвращаю всё как было...");
+            try { Remove(g); } catch { }
+            throw;
+        }
+        Updater.Clean();
+        progress(100, "Готово.");
+    }
+
+    public static void PutUninstaller(string g)
+    {
+        string un = Path.Combine(OwnDir(g), "Uninstall.exe");
+        if (!string.Equals(Application.ExecutablePath, un, StringComparison.OrdinalIgnoreCase)) File.Copy(Application.ExecutablePath, un, true);
+    }
+
+    // Дополнения поставлены этим установщиком: снимать их должен не более старый Uninstall.exe. Базу новее пакета не трогаем
+    public void AddonsDone(string g)
+    {
+        Version a, b;
+        if (Version.TryParse(Ver, out a) && (!Version.TryParse(Installed(g), out b) || a >= b)) PutUninstaller(g);
+    }
+
+    public static void Extract(string z, string data, string g, Action<int, string> progress, Func<bool> cancel)
+    {
+        string to = g.EndsWith(":\\") ? "-o" + g : "-o\"" + g.TrimEnd('\\') + "\"";
+        Run7z(z, "x \"" + data + "\" " + to + " -y -bso0 -bse2 -bsp1 -sccUTF-8", data, progress, cancel);
+    }
+
+    static void Run7z(string z, string args, string data, Action<int, string> progress, Func<bool> cancel)
+    {
+        var si = new ProcessStartInfo(z, args)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        var err = new StringBuilder();
+        using (var p = new Process { StartInfo = si })
+        {
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (err) err.AppendLine(e.Data); };
+            p.Start();
+            p.BeginErrorReadLine();
+            // Прогресс 7-Zip идёт через \b и \r без перевода строки
+            var t = new Thread(() =>
+            {
+                var buf = new char[256]; string tail = ""; int n;
+                while ((n = p.StandardOutput.Read(buf, 0, buf.Length)) > 0)
+                {
+                    tail += new string(buf, 0, n);
+                    var m = Regex.Matches(tail, @"(\d{1,3})%");
+                    if (m.Count > 0 && progress != null) progress(Math.Min(99, int.Parse(m[m.Count - 1].Groups[1].Value)), "");
+                    if (tail.Length > 8) tail = tail.Substring(tail.Length - 8);
+                }
+            });
+            t.IsBackground = true; t.Start();
+            while (!p.WaitForExit(200))
+                if (cancel())
+                {
+                    try { p.Kill(); } catch (InvalidOperationException) { }
+                    p.WaitForExit();
+                    throw new SetupError("Установка отменена.");
+                }
+            p.WaitForExit(); t.Join(2000);
+            if (p.ExitCode != 0)
+            {
+                string e; lock (err) e = err.ToString().Trim();
+                throw new SetupError("Не удалось распаковать " + Path.GetFileName(data) + " (код " + p.ExitCode + "). Возможно, файл скачан не полностью.\r\n" + (e.Length > 400 ? e.Substring(0, 400) : e));
+            }
+        }
+    }
+
+    public void Uninstall(string g)
+    {
+        if (!IsInstalled(g)) throw new SetupError("В этой папке сборка не установлена.");
+        if (!CanWrite(g)) throw new SetupError("Нет прав на запись в папку игры.");
+        EnsureNotRunning(g);
+        Remove(g);
+    }
+
+    void Remove(string g)
+    {
+        AddonSet.RemoveAll(g);
+        foreach (var it in all)
+            foreach (string f in Places(g, it.Path)) Del(f);
+        foreach (string rel in File.ReadAllLines(Marker(g), Utf8))
+        {
+            string b = Path.Combine(BackupDir(g), rel), f = Path.Combine(g, rel);
+            if (rel.Length == 0 || !File.Exists(b)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(f));
+            File.Copy(b, f, true);
+        }
+        string tmp = Path.Combine(OwnDir(g), Tmp); // остаток прерванного патча
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        // Пустые папки, которые могла создать установка
+        DelEmpty(Path.Combine(g, "System\\GD3D11\\ZENResources"));
+        DelEmpty(Path.Combine(g, "System\\GD3D11"));
+        if (Directory.Exists(BackupDir(g))) Directory.Delete(BackupDir(g), true);
+        Del(Path.Combine(OwnDir(g), "Uninstall.exe"));
+        Del(Marker(g)); // последней: пока она есть, удаление можно повторить
+        DelEmpty(OwnDir(g));
+    }
+}
+
+class MainForm : Form
+{
+    readonly Engine eng = new Engine();
+    readonly TextBox path = new TextBox();
+    readonly Button browse = Ui.Plain(new Button()), go = Ui.Main(new Button()), remove = Ui.Plain(new Button()), close = Ui.Plain(new Button()), more = Ui.Plain(new Button()),
+        gfx = Ui.Plain(new Button()), sound = Ui.Plain(new Button()), menu = Ui.Plain(new Button()), play = Ui.Main(new Button()), renew = Ui.Plain(new Button());
+    readonly Label head = new Label(), hint = new Label(), state = new Label();
+    readonly ProgressBar bar = new ProgressBar();
+    readonly bool uninstallMode;
+    readonly Image art;
+    bool busy, done; // done — экран «Готово»
+    string hintText;
+    Plan plan;
+    bool checking;
+
+    public MainForm(string dir, bool uninstall)
+    {
+        uninstallMode = uninstall;
+        SuspendLayout();
+        Text = "Архолос 2.0 - русская сборка";
+        Font = new Font("Segoe UI", 9.75f);
+        AutoScaleMode = AutoScaleMode.None; // масштаб — Ui.Scale
+        ClientSize = new Size(Ui.W, Ui.H);
+        FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+        DoubleBuffered = true; BackColor = Ui.Back;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (ArgumentException) { }
+        using (var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("back.jpg")) if (st != null) art = new Bitmap(st);
+
+        hintText = uninstall ? "Файлы мода и дополнения будут удалены, заменённые файлы - возвращены. Сохранения останутся."
+                             : "";
+        head.Font = new Font("Segoe UI Semibold", 16f); head.Location = new Point(596, 214); head.AutoSize = true;
+        hint.SetBounds(598, 252, 490, 46);
+        path.SetBounds(600, 306, 376, 26); path.ReadOnly = uninstall;
+        browse.Text = "Обзор..."; browse.SetBounds(984, 303, 104, 31);
+        state.SetBounds(598, 346, 490, 150);
+        bar.SetBounds(600, 506, 488, 10); bar.Visible = false;
+        more.Text = "Дополнения"; more.SetBounds(600, 526, 146, 38);
+        gfx.Text = "Графика"; gfx.SetBounds(754, 526, 124, 38);
+        go.SetBounds(908, 526, 180, 38);
+        menu.Text = "В меню"; menu.SetBounds(600, 526, 146, 38);
+        play.Text = "Играть"; play.SetBounds(908, 526, 180, 38);
+        remove.Text = "Удалить мод"; remove.SetBounds(600, 616, 146, 34);
+        renew.SetBounds(754, 616, 172, 34); renew.Visible = !uninstall && Updater.On;
+        sound.SetBounds(934, 616, 44, 34); sound.Visible = !uninstall && Music.Available;
+        close.SetBounds(984, 616, 104, 34);
+        path.Anchor = browse.Anchor = head.Anchor = hint.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        state.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+        foreach (var x in new Control[] { bar, more, gfx, go, menu, play, remove, renew, sound, close }) x.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        foreach (var l in new[] { head, hint, state }) { l.BackColor = Color.Transparent; l.ForeColor = Ui.Ink; l.UseMnemonic = false; }
+        path.BackColor = Color.FromArgb(34, 28, 28); path.ForeColor = Ui.Ink; path.BorderStyle = BorderStyle.FixedSingle;
+        Controls.AddRange(new Control[] { head, hint, path, browse, state, bar, more, gfx, go, menu, play, remove, renew, sound, close });
+
+        browse.Click += delegate
+        {
+            using (var d = new FolderBrowserDialog { Description = "Папка с Готикой 2", ShowNewFolderButton = false, SelectedPath = Directory.Exists(path.Text) ? path.Text : "" })
+                if (d.ShowDialog(this) == DialogResult.OK) path.Text = Engine.Normalize(d.SelectedPath);
+        };
+        path.TextChanged += delegate { Recheck(); };
+        go.Click += delegate { Start(uninstallMode ? Job.Remove : Job.Base); };
+        remove.Click += delegate { Start(Job.Remove); };
+        more.Click += delegate { Start(Job.Plugins); };
+        gfx.Click += delegate { Start(Job.Graphics); };
+        renew.Click += delegate { if (plan != null && plan.Any) Start(Job.Update); else CheckNews(true); };
+        menu.Click += delegate { Home(); };
+        play.Click += delegate { Play(); };
+        close.Click += delegate { Close(); };
+        sound.Click += delegate { Music.Toggle(); Note(); };
+        Shown += delegate { ActiveControl = go.Visible && go.Enabled ? go : close; if (sound.Visible) Music.Start(); Note(); if (renew.Visible) CheckNews(false); };
+        FormClosed += delegate { Music.Stop(); };
+        FormClosing += (s, e) =>
+        {
+            if (!busy) return;
+            e.Cancel = true;
+            if (!uninstallMode && MessageBox.Show(this, "Прервать установку?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                eng.Cancel = true;
+        };
+        path.Text = dir ?? "";
+        Home();
+        Ui.Scale(this);
+    }
+
+    enum Job { Base, Plugins, Graphics, Remove, Update }
+
+    void Note() { sound.Text = Music.On ? "\u266B" : "\u2715"; }
+
+    // Картинка заполняет окно без искажения
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (art == null) { base.OnPaintBackground(e); return; }
+        float k = Math.Max((float)ClientSize.Width / art.Width, (float)ClientSize.Height / art.Height), w = art.Width * k, h = art.Height * k;
+        e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+        e.Graphics.DrawImage(art, new RectangleF((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h));
+    }
+
+    void Say(string s, Color c) { state.Text = s; state.ForeColor = c; }
+
+    // Главная страница
+    void Home()
+    {
+        done = false;
+        head.Text = uninstallMode ? "Удаление мода" : "Установка мода"; head.ForeColor = Ui.Ink; hint.Text = hintText;
+        go.Text = uninstallMode ? "Удалить" : "Установить"; close.Text = "Выход"; close.Enabled = true;
+        path.Visible = browse.Visible = go.Visible = path.Enabled = remove.Enabled = true; browse.Enabled = !uninstallMode;
+        menu.Visible = play.Visible = bar.Visible = false; bar.Value = 0;
+        renew.Visible = !uninstallMode && Updater.On;
+        AcceptButton = go;
+        Recheck();
+    }
+
+    void Recheck()
+    {
+        if (busy || done) return;
+        string g = Engine.Normalize(path.Text), warn;
+        bool inst = Engine.IsInstalled(g);
+        remove.Visible = inst && !uninstallMode;
+        more.Visible = gfx.Visible = inst && !uninstallMode && AddonSet.Available;
+        if (uninstallMode)
+        {
+            go.Enabled = inst;
+            Say(inst ? "" : "В этой папке сборка не установлена.", Ui.Bad);
+            return;
+        }
+        string err = eng.Check(g, out warn);
+        go.Enabled = err == null;
+        string have = inst ? Engine.Installed(g) : null;
+        var src = Engine.Source(g);
+        long load = src == null || inst ? 0 : Updater.ToLoad(src.Packs), size = eng.Total;
+        if (src != null) { size = 0; foreach (var p in src.Packs) size += p.Bytes; }
+        hint.Text = string.Format("Нужна папка с Готикой 2 «Ночь Ворона» и Union. Мод займёт {0:0.0} ГБ{1}. Реестр Windows не меняется.", size / 1e9, load > 0 ? string.Format(", скачать нужно {0:0.0} ГБ", load / 1e9) : "");
+        plan = Updater.News == null ? null : new Plan(Updater.News, g);
+        Version x, y;
+        bool same = src != null && have == src.Mod.ToString(), newer = src != null && Version.TryParse(have, out x) && Version.TryParse(src.Mod.ToString(), out y) && x > y;
+        bool part = PartOnly(src);
+        head.Text = inst ? "Архолос 2.0 уже установлен" : src != null || Updater.On ? "Установка мода" : "Дополнения Архолоса 2.0";
+        go.Visible = src != null || !inst && Updater.On;
+        AcceptButton = go.Visible ? go : more;
+        string upd = more.Visible && err == null ? AddonSet.Updates(g) : "";
+        go.Text = inst ? (same || newer ? "Переустановить" : "Обновить мод") : AddonSet.Available ? "Далее" : "Установить";
+        more.Enabled = gfx.Enabled = err == null;
+        if (src == null && !inst && checking) Say("Узнаю, что нужно скачать...", Ui.Ink);
+        else if (err != null) Say(err, Ui.Bad);
+        else if (warn != null) Say(warn, Ui.Warn);
+        else if (upd != "" && (same || src == null)) Say("Можно обновить: " + upd + ". Откройте «Дополнения» или «Графика» и нажмите «Применить».", Ui.Good);
+        else if (src == null) Say("Дополнения свежие. Добавить или убрать их можно кнопкой «Дополнения».", Ui.Good);
+        else if (!inst) Say("Папка подходит, можно устанавливать.", Ui.Good);
+        else if (same) Say("Можно изменить дополнения и графику, переустановить мод или удалить его.", Ui.Good);
+        else if (part) Say("Здесь стоит сборка " + have + ".", Ui.Good);
+        else if (newer) Say("Здесь стоит сборка " + have + ", а в папке data - прежняя, " + src.Mod + ". Переустановка вернёт её.", Ui.Warn);
+        else Say("Здесь стоит " + (have == "" ? "наша первая сборка" : "сборка " + have) + (src == Updater.News ? ", вышла " : ", в пакете - ") + src.Mod + ". «Обновить мод» заменит файлы мода. Сохранения, плагины и настройки останутся.", Ui.Good);
+        renew.Enabled = !checking;
+        renew.Text = plan != null && plan.Any ? "Скачать обновления" : "Проверить обновления";
+        if (plan != null && plan.Text != "") Say((state.Text + "\r\n\r\n" + plan.Text).Trim(), state.ForeColor);
+    }
+
+    // Базы рядом нет, а в игре прежняя сборка: качать только изменившееся, а не весь мод заново
+    bool PartOnly(Manifest src) { return plan != null && plan.Mod && src == Updater.News; }
+
+    // Список обновлений — в фоне. ask — нажата кнопка: говорим и «нет обновлений», и об ошибке; при запуске молчим
+    void CheckNews(bool ask)
+    {
+        checking = true; renew.Enabled = false;
+        if (ask) Say("Проверяю обновления...", Ui.Ink); else Recheck();
+        var th = new Thread(() =>
+        {
+            string err = null;
+            try { Updater.Refresh(ask ? 15000 : 5000); }
+            catch (SetupError e) { err = e.Message; }
+            catch (Exception e) { err = "Ошибка: " + e.Message; }
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    checking = false; renew.Enabled = !busy;
+                    if (busy || done || Controls[0] is Page) return;
+                    Recheck();
+                    if (ask && err != null) Say(err, Ui.Bad);
+                    else if (ask && plan != null && plan.Text == "") Say("Обновлений нет, всё свежее.", Ui.Good);
+                }));
+            }
+            catch (InvalidOperationException) { } // окно уже закрыли
+        });
+        th.IsBackground = true; th.Start();
+    }
+
+    void Open(Page p, Action ok, Action back)
+    {
+        var under = new List<Control>();
+        foreach (Control x in Controls) if (x.Visible) under.Add(x);
+        p.Closing2 = yes =>
+        {
+            foreach (var x in under) x.Visible = true;
+            Controls.Remove(p); p.Dispose();
+            AcceptButton = go.Visible ? go : more; CancelButton = null;
+            if (yes) ok(); else if (back != null) back();
+        };
+        p.Dock = DockStyle.Fill;
+        Controls.Add(p); p.BringToFront(); p.Show();
+        foreach (var x in under) x.Visible = false;
+        AcceptButton = p.Ok; CancelButton = p.Cancel;
+        p.Ok.Focus();
+    }
+
+    void Start(Job job)
+    {
+        string g = Engine.Normalize(path.Text);
+        if ((job != Job.Update || Engine.IsInstalled(g)) && !Engine.CanWrite(g))
+        {
+            if (MessageBox.Show(this, "Для этой папки нужны права администратора. Перезапустить установщик с ними?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath, "/dir:\"" + g + "\"" + (job == Job.Remove ? " /uninstall" : "")) { UseShellExecute = true, Verb = "runas" });
+                Close();
+            }
+            catch (System.ComponentModel.Win32Exception) { } // отказ в окне UAC
+            return;
+        }
+        if (job == Job.Remove)
+        {
+            if (uninstallMode || MessageBox.Show(this, "Удалить мод из этой папки? Сохранения останутся.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Run(g, job, null, null);
+            return;
+        }
+        var src = Engine.Source(g);
+        if (job == Job.Base && PartOnly(src)) job = Job.Update;
+        if (job == Job.Update) { Run(g, job, null, null); return; }
+        List<Addon> add = null;
+        bool was = Engine.IsInstalled(g);
+        if (AddonSet.Available)
+        {
+            try { add = Addon.Load(AddonSet.Dir); }
+            catch (Exception) { Say("Повреждён файл addons\\addons.txt. Скачайте или распакуйте пакет целиком.", Ui.Bad); return; }
+            AddonSet.Mark(g, add);
+        }
+        if (job == Job.Graphics)
+        {
+            var p = new GraphicsPage(add, Render.Current(g, add), true);
+            Open(p, () => { p.Choice.Apply(add); Run(g, job, add, p.Choice.Api); }, null);
+        }
+        else if (job == Job.Plugins) Open(new AddonsPage(add, true), () => Run(g, job, add, null), null);
+        else if (!was && add != null) Wizard(g, add, Render.Current(g, add));
+        // При переустановке базы выбор прежний
+        else if (!was || Engine.Installed(g) != src.Mod.ToString() || MessageBox.Show(this, "Эта версия уже установлена. Установить её заново? Сохранения и дополнения останутся." + (Updater.ToLoad(src.Packs) > 0 ? string.Format("\r\n\r\nФайлы мода придётся скачать: {0:0.0} ГБ.", Updater.ToLoad(src.Packs) / 1e9) : ""), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            Run(g, job, add, null);
+    }
+
+    // Первая установка: графика -> дополнения -> установка
+    void Wizard(string g, List<Addon> add, Render r)
+    {
+        var p = new GraphicsPage(add, r, false);
+        Open(p, () => { p.Choice.Apply(add); Open(new AddonsPage(add, false), () => Run(g, Job.Base, add, p.Choice.Api), () => Wizard(g, add, p.Choice)); }, null);
+    }
+
+    void Run(string g, Job job, List<Addon> add, string api)
+    {
+        busy = true; eng.Cancel = false;
+        path.Enabled = browse.Enabled = go.Enabled = remove.Enabled = more.Enabled = gfx.Enabled = renew.Enabled = false; bar.Visible = true;
+        close.Text = job == Job.Remove ? "Выход" : "Отмена"; close.Enabled = job != Job.Remove;
+        Say(job == Job.Remove ? "Удаление..." : "Подготовка...", Ui.Ink);
+        var th = new Thread(() =>
+        {
+            string err = null;
+            bool baseDone = false, restart = false;
+            Action<int, string> show = (p, s) => BeginInvoke((Action)(() => { bar.Value = p; Say(s + (p > 0 && p < 100 ? " " + p + "%" : ""), Ui.Ink); }));
+            try
+            {
+                if (job == Job.Remove) eng.Uninstall(g);
+                else if (job == Job.Update) restart = Updater.Apply(plan, eng, g, show, () => eng.Cancel);
+                else
+                {
+                    if (add != null) Updater.FetchAddons(add.FindAll(x => x.On && (!x.Installed || x.Old)), show, () => eng.Cancel); // раньше мода: не скачалось — ничего не тронуто
+                    if (job == Job.Base) eng.Install(g, show);
+                    baseDone = job == Job.Base;
+                    if (add != null) AddonSet.Apply(g, add, show, () => eng.Cancel);
+                    AddonSet.SetApi(g, api);
+                    if (job != Job.Base) eng.AddonsDone(g);
+                }
+            }
+            catch (SetupError e) { err = e.Message; }
+            catch (Exception e) { err = "Ошибка: " + e.Message; }
+            if (err != null && baseDone) err = "Мод установлен, но без части дополнений. " + err;
+            BeginInvoke((Action)(() =>
+            {
+                if (!restart) { Done(g, job, err); return; }
+                busy = false;
+                try { Updater.Restart(g); Close(); }
+                catch (System.ComponentModel.Win32Exception) { Home(); Say("Установщик обновлён. Закройте его и запустите снова.", Ui.Good); }
+            }));
+        });
+        th.IsBackground = true;
+        th.Start();
+    }
+
+    void Done(string g, Job job, string err)
+    {
+        busy = false;
+        if (err != null) { Home(); Say(err, Ui.Bad); return; }
+        if (job == Job.Update) { Home(); Say(("Обновления установлены.\r\n\r\n" + state.Text).Trim(), Ui.Good); return; }
+        // Экран «Готово»: полсекунды без кнопок, чтобы второй щелчок по «Установить» ничего не запустил
+        done = true;
+        Engine.Remember(job == Job.Remove ? null : g);
+        head.Text = job == Job.Remove ? "Мод удалён" : job == Job.Plugins ? "Дополнения готовы" : job == Job.Graphics ? "Графика изменена" : "Мод установлен";
+        head.ForeColor = Ui.Good;
+        hint.Text = job == Job.Remove ? "Сохранения остались в папке игры." : "Папка: " + g;
+        path.Visible = browse.Visible = go.Visible = remove.Visible = more.Visible = gfx.Visible = renew.Visible = bar.Visible = false;
+        Say(job == Job.Remove ? "" : "В окне запуска выберите один из пунктов «Архолос 2.0». Позже игру запускает System\\GothicStarter.exe."
+              + (job == Job.Base ? "\r\n\r\nПервый запуск дольше обычного: до меню может пройти минута-две, первая загрузка мира тоже небыстрая. Игра не зависла, потом будет быстрее." : "")
+              + (job == Job.Graphics ? "\r\n\r\nПервый запуск после смены графики тоже дольше: рендер готовит шейдеры." : ""), Ui.Ink);
+        menu.Visible = !uninstallMode; play.Visible = job != Job.Remove;
+        close.Text = "Выход"; menu.Enabled = play.Enabled = close.Enabled = false;
+        AcceptButton = null;
+        var t = new System.Windows.Forms.Timer { Interval = 700 };
+        t.Tick += delegate { t.Stop(); t.Dispose(); menu.Enabled = play.Enabled = close.Enabled = true; (play.Visible ? play : close).Focus(); };
+        t.Start();
+        Activate();
+    }
+
+    void Play()
+    {
+        string sys = Path.Combine(Engine.Normalize(path.Text), "System");
+        try { Process.Start(new ProcessStartInfo(Path.Combine(sys, "GothicStarter.exe")) { WorkingDirectory = sys, UseShellExecute = true }); Close(); }
+        catch (System.ComponentModel.Win32Exception e) { Say("Не удалось запустить игру: " + e.Message, Ui.Bad); }
+    }
+}
+
+// Музыка главного меню мода: bin\\menu.mp3 через MCI. Нет файла или звука — просто тихо
+static class Music
+{
+    static string File { get { return Path.Combine(Engine.ExeDir, "bin\\menu.mp3"); } }
+    static string Flag { get { return Path.Combine(Engine.ExeDir, "nomusic.txt"); } }
+    public static bool Available { get { return System.IO.File.Exists(File); } }
+    public static bool On { get; private set; }
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int mciSendString(string cmd, StringBuilder ret, int size, IntPtr cb);
+    static bool Do(string c) { return mciSendString(c, null, 0, IntPtr.Zero) == 0; }
+
+    public static void Start()
+    {
+        if (!System.IO.File.Exists(Flag)) Play();
+    }
+    static void Play()
+    {
+        On = Do("open \"" + File + "\" type mpegvideo alias a2") && Do("setaudio a2 volume to 350") && Do("play a2 repeat");
+    }
+    public static void Stop() { Do("close a2"); On = false; }
+    public static void Toggle()
+    {
+        if (On) Stop(); else Play();
+        try { if (On) Engine.Del(Flag); else System.IO.File.WriteAllText(Flag, ""); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
+static class Program
+{
+    public static string Arg(string[] a, string k)
+    {
+        foreach (string s in a) if (s.StartsWith(k, StringComparison.OrdinalIgnoreCase)) return s.Substring(k.Length).Trim('"');
+        return null;
+    }
+
+    [STAThread]
+    public static int Main(string[] a)
+    {
+        string dir = Arg(a, "/dir:"), log = Arg(a, "/log:");
+        bool un = Arg(a, "/uninstall") != null, silent = Arg(a, "/silent") != null;
+
+        // Archolos2_RU\Uninstall.exe не может удалить сам себя: работает копия из временной папки
+        string own = Engine.ExeDir;
+        if (string.Equals(Path.GetFileName(own), Engine.Own, StringComparison.OrdinalIgnoreCase) && Engine.IsInstalled(Path.GetDirectoryName(own)))
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "Archolos2_RU_Uninstall.exe");
+            File.Copy(Application.ExecutablePath, tmp, true);
+            var p = Process.Start(new ProcessStartInfo(tmp, "/uninstall /dir:\"" + Path.GetDirectoryName(own) + "\"" + (silent ? " /silent" : "") + (log != null ? " /log:\"" + log + "\"" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+            return p == null ? 1 : 0;
+        }
+        Updater.Init(a, Arg(a, "/from:"));
+        if (silent)
+        {
+            string res = "OK";
+            try
+            {
+                var e = new Engine();
+                string g = Engine.Normalize(dir ?? "");
+                string want = Arg(a, "/addons:");
+                bool update = Arg(a, "/update") != null, only = Arg(a, "/onlyaddons") != null;
+                if (update && !Updater.On) throw new SetupError("Адрес обновлений не задан.");
+                if (Updater.On && !un && (update || Engine.Source(g) == null || !AddonSet.Available))
+                    try { Updater.Refresh(15000); } catch (SetupError) { if (update || !only && Engine.Source(g) == null) throw; }
+                if (un) e.Uninstall(g);
+                else if (update)
+                {
+                    if (Updater.Apply(new Plan(Updater.News, g), e, g, (x, s) => { }, () => false)) { Updater.Restart(g); return 0; }
+                }
+                else
+                {
+                    var add = AddonSet.Available ? Addon.Load(AddonSet.Dir) : null;
+                    if (add != null) AddonSet.Mark(g, add);
+                    if (add != null && want != null)
+                        foreach (var x in add) x.On = Array.IndexOf(want.Split(','), x.Id) >= 0;
+                    if (add != null) Updater.FetchAddons(add.FindAll(x => x.On && (!x.Installed || x.Old)), (x, s) => { }, () => false);
+                    if (!only) e.Install(g, (x, s) => { });
+                    else if (!Engine.IsInstalled(g)) throw new SetupError("В этой папке сборка не установлена.");
+                    if (add != null) AddonSet.Apply(g, add, (x, s) => { }, () => false);
+                    AddonSet.SetApi(g, Arg(a, "/api:"));
+                    if (only) e.AddonsDone(g);
+                }
+            }
+            catch (Exception ex) { res = ex.Message; }
+            if (log != null) File.WriteAllText(log, res, Encoding.UTF8);
+            return res == "OK" ? 0 : 1;
+        }
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new MainForm(dir ?? Engine.Recall(), un));
+        return 0;
+    }
+}

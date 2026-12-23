@@ -237,7 +237,7 @@ static class Updater
         Get("latest/download/manifest.txt", 0, 1 << 18, wait, ms, null, () => false);
         var m = Manifest.Parse(Encoding.UTF8.GetString(ms.ToArray()));
         if (m.Setup == null) throw new SetupError("Список обновлений повреждён или не подходит этому установщику.");
-        try { if (!AddonSet.Available && m.List != null) Package(m, new List<Part>(), (p, s) => { }, () => false); }
+        try { if (!AddonSet.Available && m.List != null && Engine.NoBin == null) Package(m, new List<Part>(), (p, s) => { }, () => false); }
         catch (SetupError) { } // мод ставится и без них
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

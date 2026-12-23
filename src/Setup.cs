@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Архолос 2.0 - русская сборка: установка")]
 [assembly: AssemblyProduct("Архолос 2.0 - русская сборка")]
-[assembly: AssemblyVersion("1.0.0.0")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
+[assembly: AssemblyVersion("1.0.0.1")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
 
 class Item { public string Path, Sha; public long Size; }
 
@@ -92,6 +92,11 @@ class Engine
     }
 
     public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
+    // Setup.exe запустили отдельно, чаще всего прямо из архива: распаковывать нечем
+    public static string NoBin
+    {
+        get { return File.Exists(Path.Combine(ExeDir, "bin\\7z.exe")) ? null : "Рядом с Setup.exe нет папки bin. Распакуйте архив Archolos2_RU_Setup.zip целиком и запустите Setup.exe из распакованной папки."; }
+    }
     public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
 
     // База рядом с установщиком: data\data.txt и все архивы из него (здесь — по размеру, суммы — при установке). null — нет или неполная
@@ -269,9 +274,10 @@ class Engine
     {
         string warn, err = Check(g, out warn);
         if (err != null) throw new SetupError(err);
+        if (NoBin != null) throw new SetupError(NoBin);
         string z = Path.Combine(ExeDir, "bin\\7z.exe");
         var src = Source(g);
-        if (src == null || !File.Exists(z)) throw new SetupError("Рядом с Setup.exe нет папки data или bin. Скачайте или распакуйте пакет целиком.");
+        if (src == null) throw new SetupError("Рядом с Setup.exe нет папки data. Скачайте или распакуйте пакет целиком.");
         Fit(src);
         if ((err = Space(g, src)) != null) throw new SetupError(err);
         if (!CanWrite(g)) throw new SetupError("Нет прав на запись в папку игры.");
@@ -348,6 +354,7 @@ class Engine
 
     static void Run7z(string z, string args, string data, Action<int, string> progress, Func<bool> cancel)
     {
+        if (NoBin != null) throw new SetupError(NoBin);
         var si = new ProcessStartInfo(z, args)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -532,7 +539,7 @@ class MainForm : Form
     void Recheck()
     {
         if (busy || done) return;
-        string g = Engine.Normalize(path.Text), warn;
+        string g = Engine.Normalize(path.Text), warn = null;
         bool inst = Engine.IsInstalled(g);
         remove.Visible = inst && !uninstallMode;
         more.Visible = gfx.Visible = inst && !uninstallMode && AddonSet.Available;
@@ -543,13 +550,14 @@ class MainForm : Form
             return;
         }
         string err = eng.Check(g, out warn);
+        if (Engine.NoBin != null) err = Engine.NoBin;
         go.Enabled = err == null;
         string have = inst ? Engine.Installed(g) : null;
         var src = Engine.Source(g);
         long load = src == null || inst ? 0 : Updater.ToLoad(src.Packs), size = eng.Total;
         if (src != null) { size = 0; foreach (var p in src.Packs) size += p.Bytes; }
         hint.Text = string.Format("Нужна папка с Готикой 2 «Ночь Ворона» и Union. Мод займёт {0:0.0} ГБ{1}. Реестр Windows не меняется.", size / 1e9, load > 0 ? string.Format(", скачать нужно {0:0.0} ГБ", load / 1e9) : "");
-        plan = Updater.News == null ? null : new Plan(Updater.News, g);
+        plan = Updater.News == null || Engine.NoBin != null ? null : new Plan(Updater.News, g);
         Version x, y;
         bool same = src != null && have == src.Mod.ToString(), newer = src != null && Version.TryParse(have, out x) && Version.TryParse(src.Mod.ToString(), out y) && x > y;
         bool part = PartOnly(src);
@@ -563,13 +571,14 @@ class MainForm : Form
         else if (err != null) Say(err, Ui.Bad);
         else if (warn != null) Say(warn, Ui.Warn);
         else if (upd != "" && (same || src == null)) Say("Можно обновить: " + upd + ". Откройте «Дополнения» или «Графика» и нажмите «Применить».", Ui.Good);
+        else if (src == null && !more.Visible) Say("Здесь стоит сборка " + have + ".", Ui.Good);
         else if (src == null) Say("Дополнения свежие. Добавить или убрать их можно кнопкой «Дополнения».", Ui.Good);
         else if (!inst) Say("Папка подходит, можно устанавливать.", Ui.Good);
         else if (same) Say("Можно изменить дополнения и графику, переустановить мод или удалить его.", Ui.Good);
         else if (part) Say("Здесь стоит сборка " + have + ".", Ui.Good);
         else if (newer) Say("Здесь стоит сборка " + have + ", а в папке data - прежняя, " + src.Mod + ". Переустановка вернёт её.", Ui.Warn);
         else Say("Здесь стоит " + (have == "" ? "наша первая сборка" : "сборка " + have) + (src == Updater.News ? ", вышла " : ", в пакете - ") + src.Mod + ". «Обновить мод» заменит файлы мода. Сохранения, плагины и настройки останутся.", Ui.Good);
-        renew.Enabled = !checking;
+        renew.Enabled = !checking && Engine.NoBin == null;
         renew.Text = plan != null && plan.Any ? "Скачать обновления" : "Проверить обновления";
         if (plan != null && plan.Text != "") Say((state.Text + "\r\n\r\n" + plan.Text).Trim(), state.ForeColor);
     }
@@ -592,7 +601,7 @@ class MainForm : Form
             {
                 BeginInvoke((Action)(() =>
                 {
-                    checking = false; renew.Enabled = !busy;
+                    checking = false; renew.Enabled = !busy && Engine.NoBin == null;
                     if (busy || done || Controls[0] is Page) return;
                     Recheck();
                     if (ask && err != null) Say(err, Ui.Bad);

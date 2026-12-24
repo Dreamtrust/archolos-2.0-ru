@@ -27,7 +27,7 @@
 @https://worldofplayers.ru/threads/41521/post-1089523
 [Hedin_Smart_Inventory|Инвентарь (Smart Inventory)|23|0|Интерфейс]
 Сетка или список, разделы и поиск
-Предметы разложены по разделам со значками, есть поиск по названию, избранное и сравнение с надетым. Вид, размер и тема меняются в настройках: меню «Union & Плагины», затем F7. Автор плагина - Hedin.
+Предметы разложены по разделам со значками, есть поиск по названию, избранное и сравнение с надетым. Вид, размер и тема меняются в настройках: клавиша H прямо в инвентаре или меню «Union & Плагины», затем F7. Автор плагина - Hedin.
 ?Hedin_Simple_Inventory*,Hedin_Union_Adv_Inventory*,*Categories_Inventory*,CatInv*|оставьте что-то одно, два инвентаря вместе не работают.
 @https://rpgrussia.com/resources/g2-smart-inventory.4474/
 +System\HedinSimpleInventory.ini

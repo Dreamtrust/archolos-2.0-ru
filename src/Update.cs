@@ -135,7 +135,7 @@ class Plan
             var l = new List<string>();
             if (Setup) l.Add("установщик");
             if (Addons.Count > 0) l.Add(string.Join(", ", Addons.Select(x => x.Name).ToArray()));
-            else if (List) l.Add("список дополнений");
+            else if (List) l.Add("список плагинов");
             if (Mod) l.Add("мод до " + M.Mod);
             long n = (Setup ? M.Setup.Size : 0) + (List ? M.List.Size : 0) + Addons.Sum(x => x.Size) + Updater.ToLoad(Packs);
             string s = Any ? "Вышли обновления: " + string.Join("; ", l.ToArray()) + ". Скачать " + Math.Max(1, n >> 20) + " МБ." : "";
@@ -442,7 +442,7 @@ static class Updater
         Directory.CreateDirectory(AddonSet.Dir);
         foreach (var x in addons)
             if (!Same(Path.Combine(AddonSet.Dir, x.Id + ".7z"), x.Size, x.Sha)) Load(x, x.Name, Path.Combine(AddonSet.Dir, x.Id + ".7z.new"), false, progress, cancel);
-        Load(m.List, "список дополнений", list, false, progress, cancel);
+        Load(m.List, "список плагинов", list, false, progress, cancel);
         foreach (var x in addons)
         {
             string f = Path.Combine(AddonSet.Dir, x.Id + ".7z");
@@ -454,17 +454,65 @@ static class Updater
         Engine.Del(list);
     }
 
+    // «Проверить файлы»: что в установленном моде потеряно или испорчено. m — список той же сборки. Файлы игры не трогает
+    public static List<Item> Check(string g, Manifest m, Action<int, string> progress, Func<bool> cancel, out int count)
+    {
+        if (m == null || m.Mod.ToString() != Engine.Installed(g)) throw new SetupError("Чтобы проверить файлы, нужен список именно этой сборки. " + (m == null ? "Проверьте интернет и повторите." : "Сначала обновите мод."));
+        Engine.EnsureNotRunning(g); // занятый файл иначе сошёл бы за испорченный
+        var have = Voices.Have(g);
+        bool old = Converter.OldVoice(g);
+        var bad = new List<Item>();
+        var files = m.Packs.SelectMany(p => p.Files).Where(f => !Voices.Skip(have, f.Path)).ToList();
+        Func<Item, bool> ru = f => f.Path.StartsWith("Data\\modvdf\\A2_VoiceRU", StringComparison.OrdinalIgnoreCase);
+        long all = Math.Max(1, files.Where(f => !(old && ru(f))).Sum(f => f.Size) + (old ? Converter.VoiceSize : 0)), done = 0;
+        Action<long> step = n => { done += n; progress((int)(done * 99 / all), "Проверяю файлы мода..."); };
+        progress(0, "Проверяю файлы мода...");
+        count = files.Count;
+        foreach (var f in files)
+        {
+            if (cancel()) throw new SetupError("Проверка остановлена.");
+            if (old && ru(f)) continue;
+            string d = Find(g, f.Path);
+            // .ini дописывают игра и плагины: другая сумма — ещё не поломка
+            bool ok = f.Path.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) ? d != null && Engine.Len(d) > 0 : d != null && Same(d, f.Size, f.Sha, cancel);
+            if (!ok) bad.Add(f);
+            step(f.Size);
+        }
+        // Голоса первой сборки поодиночке взять неоткуда: испорчен один — нужен весь новый набор и пункты под него
+        if (old && !Converter.VoiceOk(g, cancel, step)) bad.AddRange(files.Where(f => !bad.Contains(f) && (ru(f) || f.Path.StartsWith("System\\Archolos2_RU", StringComparison.OrdinalIgnoreCase))));
+        return bad;
+    }
+
+    static List<Part> With(Manifest m, List<Item> files) { return m.Packs.Where(p => p.Files.Any(files.Contains)).ToList(); }
+    public static long ToRepair(Manifest m, List<Item> bad) { return ToLoad(With(m, bad)); }
+
+    // Заменить только то, что нашёл Check
+    public static void Repair(Engine eng, string g, Manifest m, List<Item> bad, Action<int, string> progress, Func<bool> cancel)
+    {
+        if (bad.Count == 0) return;
+        if (Engine.NoBin != null) throw new SetupError(Engine.NoBin);
+        if (!Engine.CanWrite(g)) throw new SetupError("Нет прав на запись в папку игры.");
+        bool old = Converter.OldVoice(g), voice = old && bad.Any(f => f.Path.StartsWith("Data\\modvdf\\A2_VoiceRU", StringComparison.OrdinalIgnoreCase));
+        Swap(m, With(m, bad), bad.Contains, false, old && !voice, eng, Path.Combine(Engine.ExeDir, "bin\\7z.exe"), g, "Исправляю: ", progress, cancel);
+        if (voice) foreach (string v in Engine.Places(g, "Data\\modvdf\\A2_VoiceRU3.mod")) Engine.Del(v);
+    }
+
     // Мод: скачать всё, что изменилось, потом заменить файл за файлом; patch.txt — последним, по нему видно, что обновление дошло до конца
     static void Mod(Plan p, Engine eng, string z, string g, Action<int, string> progress, Func<bool> cancel)
     {
-        eng.Fit(p.M);
         Engine.EnsureNotRunning(g);
         progress(0, "Проверяю установленные файлы...");
         bool old = Converter.OldVoice(g), keep = old && Converter.Same(p.M);
         // Заменённое в прошлый, прерванный раз не качаем снова
         var have = Voices.Have(g);
         Func<Item, bool> stale = f => { if (Voices.Skip(have, f.Path)) return false; string d = Find(g, f.Path); return d == null || !Same(d, f.Size, f.Sha, cancel); };
-        var packs = p.Packs.Where(x => x.Files.Any(stale)).ToList();
+        Swap(p.M, p.Packs.Where(x => x.Files.Any(stale)).ToList(), stale, old, keep, eng, z, g, "Обновляю: ", progress, cancel);
+    }
+
+    // Файлы stale из архивов packs — на место прежних. old, keep — голоса первой сборки: стоят, остаются
+    static void Swap(Manifest m, List<Part> packs, Func<Item, bool> stale, bool old, bool keep, Engine eng, string z, string g, string verb, Action<int, string> progress, Func<bool> cancel)
+    {
+        eng.Fit(m);
         if (packs.Count > 0)
         {
             long grow = packs.SelectMany(x => x.Files).Sum(f => Math.Max(0, f.Size - Math.Max(0, Engine.Len(Find(g, f.Path) ?? ""))));
@@ -478,7 +526,7 @@ static class Updater
             for (int i = 0; i < packs.Count; i++)
             {
                 Directory.CreateDirectory(tmp);
-                string say = "Обновляю: " + packs[i].Id + "...";
+                string say = verb + packs[i].Id + "...";
                 progress(0, say);
                 Engine.Extract(z, arcs[i], tmp, (n, s) => progress(n, say), cancel);
                 foreach (var f in packs[i].Files.OrderBy(x => x.Path.EndsWith("\\patch.txt")))

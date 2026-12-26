@@ -14,8 +14,17 @@ static class Ui
 
     public static Button Plain(Button b) { return Paint(b, Color.FromArgb(46, 38, 38), Color.FromArgb(110, 92, 84)); }
     public static Button Main(Button b) { return Paint(b, Color.FromArgb(146, 40, 32), Color.FromArgb(196, 84, 66)); }
+    // Редкое действие: текст без рамки, под мышью светлее
+    public static Button Link(Button b)
+    {
+        Paint(b, Color.Transparent, Color.Black);
+        b.FlatAppearance.BorderSize = 0; b.ForeColor = Dim;
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(46, 38, 38); b.FlatAppearance.MouseDownBackColor = Color.FromArgb(34, 28, 28);
+        return b;
+    }
     static Button Paint(Button b, Color back, Color edge)
     {
+        b.FlatAppearance.BorderSize = 1;
         b.FlatStyle = FlatStyle.Flat; b.BackColor = back; b.ForeColor = Ink; b.UseVisualStyleBackColor = false;
         b.FlatAppearance.BorderColor = edge; b.FlatAppearance.MouseOverBackColor = ControlPaint.Light(back, 0.25f); b.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(back, 0.05f);
         return b;
@@ -101,7 +110,7 @@ class FirstPage : Page
     public bool Keep { get { return keep.Checked; } }
 
     public FirstPage(long part, long whole, bool cur)
-        : base("Здесь стоит первая сборка", "Сохранения, дополнения и настройки останутся в обоих случаях.", "Далее")
+        : base("Здесь стоит первая сборка", "Сохранения, плагины и настройки останутся в обоих случаях.", "Далее")
     {
         keep = Row(96, "Использовать файлы, которые уже есть", string.Format("Скачать {0}. Файлы первой сборки разложатся по-новому прямо на диске, на это время нужно около 6 ГБ свободного места. Русская озвучка останется той же.", MainForm.Gb(part)), cur);
         Row(196, "Скачать мод заново", string.Format("Скачать {0}. Все файлы мода заменятся новыми. Русская озвучка в новой сборке сжата сильнее, поэтому места мод займёт меньше.", MainForm.Gb(whole)), !cur);
@@ -223,7 +232,7 @@ class AddonsPage : Page
     int shot;
 
     public AddonsPage(List<Addon> addons, bool installed)
-        : base("Дополнения", "Мод работает и без них. Добавить или убрать дополнения можно и позже, этим же установщиком.", installed ? "Применить" : "Установить")
+        : base("Плагины", "Мод работает и без них. Добавить или убрать плагины можно и позже, этим же установщиком.", installed ? "Применить" : "Установить")
     {
         plugins = addons.Where(x => !Render.Is(x)).ToList();
         const AnchorStyles Bottom = AnchorStyles.Bottom, Left = AnchorStyles.Left, Right = AnchorStyles.Right, Top = AnchorStyles.Top;
@@ -271,7 +280,7 @@ class AddonsPage : Page
     protected override bool Confirm()
     {
         var off = plugins.Where(x => x.Installed && !x.On).Select(x => x.Name).ToArray();
-        return off.Length == 0 || MessageBox.Show(this, "Без галочки - значит убрать из игры:\r\n\r\n" + string.Join(", ", off) + "\r\n\r\nУбрать? Настройки сохранятся. Если нет, верните галочки: стоящие дополнения обновляются сами.", "Дополнения", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        return off.Length == 0 || MessageBox.Show(this, "Без галочки - значит убрать из игры:\r\n\r\n" + string.Join(", ", off) + "\r\n\r\nУбрать? Настройки сохранятся. Если нет, верните галочки: стоящие плагины обновляются сами.", "Плагины", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 
     void Sum()

@@ -154,20 +154,20 @@ class AddonSet
         try
         {
             var d = new DriveInfo(Path.GetPathRoot(g));
-            if (d.AvailableFreeSpace < (want.Sum(a => (long)a.Mb) + 100) << 20) throw new SetupError("Мало места на диске для дополнений.");
+            if (d.AvailableFreeSpace < (want.Sum(a => (long)a.Mb) + 100) << 20) throw new SetupError("Мало места на диске для плагинов.");
         }
         catch (ArgumentException) { } // сетевая папка
         foreach (var a in list) if (!a.On && Read(g).ContainsKey(a.Id)) { Remove(g, a.Id, !Render.Is(a)); if (Render.Is(a)) WipeRender(g); }
         for (int i = 0; i < want.Count; i++)
         {
             var a = want[i]; int n = i;
-            if (cancel()) throw new SetupError("Установка дополнений отменена.");
-            progress(100 * n / want.Count, "Дополнения: " + a.Name + "...");
-            try { Put(g, a, (p, s) => progress((100 * n + p) / want.Count, "Дополнения: " + a.Name + "..."), cancel); }
+            if (cancel()) throw new SetupError("Установка плагинов отменена.");
+            progress(100 * n / want.Count, "Плагины: " + a.Name + "...");
+            try { Put(g, a, (p, s) => progress((100 * n + p) / want.Count, "Плагины: " + a.Name + "..."), cancel); }
             catch (Exception e)
             {
                 Remove(g, a.Id, false);
-                if (cancel()) throw new SetupError("Установка дополнений отменена.");
+                if (cancel()) throw new SetupError("Установка плагинов отменена.");
                 throw new SetupError("Не удалось поставить «" + a.Name + "». " + e.Message);
             }
         }

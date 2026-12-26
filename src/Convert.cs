@@ -91,6 +91,17 @@ static class Vdf
         foreach (var e in l) to[e.Path] = new Src { F = f, Off = e.Off, Size = e.Size };
     }
 
+    // Метка даты тома: при одинаковых файлах игра берёт из тома с более новой. 0 — не том
+    public static uint Stamp(string file)
+    {
+        using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var h = new byte[296];
+            if (f.Length < 296 || f.Read(h, 0, 296) < 296 || !Raw.GetString(h, 256, 8).StartsWith("PSVDSC")) return 0;
+            return BitConverter.ToUInt32(h, 280);
+        }
+    }
+
     public static string Hex(byte[] b) { return BitConverter.ToString(b).Replace("-", "").ToLowerInvariant(); }
 
     static void Make(Vol v, string dst, Dictionary<string, Src> src, Action<long> done, Func<bool> cancel)
@@ -172,6 +183,65 @@ static class Vdf
     }
 }
 
+// Чужие тома, которые заменяют текст и скрипты мода (другой перевод). Игра подключает всё из Data сама, пункт стартера не нужен.
+// Текстуры и модели не считаем: их кладут намеренно
+static class Alien
+{
+    static readonly string[] Names = { "/_COMPILED/GOTHIC.DAT", "/_COMPILED/MENU.DAT", "/CUTSCENE/OU.BIN" };
+    const string Aside = "Data\\Отключено";
+
+    public static List<string> Find(string g)
+    {
+        var r = new List<string>();
+        uint ours = (2103u - 1980) << 25 | 1 << 21 | 1 << 16; // метка A2_Main.mod, пока он не стоит
+        try
+        {
+            string main = Updater.Find(g, "Data\\modvdf\\A2_Main.mod");
+            uint x = main == null ? 0 : Vdf.Stamp(main);
+            if (x > 0) ours = x; // испорчен — сравниваем с обычной
+        }
+        catch (IOException) { }
+        foreach (string d in new[] { "Data", "Data\\Plugins" })
+        {
+            string dir = Path.Combine(g, d);
+            if (!Directory.Exists(dir)) continue;
+            foreach (string f in Directory.GetFiles(dir))
+            {
+                string n = Path.GetFileName(f);
+                if (!Regex.IsMatch(n, @"\.(vdf|mod)$", RegexOptions.IgnoreCase) || n.StartsWith("A2_", StringComparison.OrdinalIgnoreCase) || n.StartsWith("A2RU_", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    if (Vdf.Stamp(f) < ours) continue; // старее нашего — не мешает; при равных кто победит, неизвестно
+                    var files = new Dictionary<string, Vdf.Src>();
+                    using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) Vdf.AddCatalog(s, files);
+                    if (files.Keys.Any(k => Names.Any(x => ("/" + k).EndsWith(x)))) r.Add(Path.Combine(d, n));
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (SetupError) { } // не разобрали — не нам и судить
+            }
+        }
+        return r;
+    }
+
+    public static string Text(List<string> l) { return "В папке игры лежит " + string.Join(", ", l.ToArray()) + ". " + (l.Count > 1 ? "Эти файлы заменяют" : "Этот файл заменяет") + " текст и скрипты мода своими."; }
+
+    // Убрать в сторону, не удаляя. Возвращает папку
+    public static string Move(string g, List<string> l)
+    {
+        Engine.EnsureNotRunning(g);
+        string to = Path.Combine(g, Aside);
+        Directory.CreateDirectory(to);
+        foreach (string rel in l)
+        {
+            string n = Path.GetFileNameWithoutExtension(rel), x = Path.GetExtension(rel), dst = Path.Combine(to, n + x);
+            for (int i = 2; File.Exists(dst); i++) dst = Path.Combine(to, n + " (" + i + ")" + x);
+            Vdf.Move(Path.Combine(g, rel), dst);
+        }
+        return Aside;
+    }
+}
+
 static class Converter
 {
     const string MV = "Data\\modvdf\\";
@@ -198,6 +268,18 @@ static class Converter
 
     // Голоса остались от первой сборки
     public static bool OldVoice(string g) { return Updater.Find(g, MV + "A2_VoiceRU3.mod") != null; }
+
+    // Тома голосов первой сборки целы (Updater.Check)
+    public static bool VoiceOk(string g, Func<bool> cancel, Action<long> done)
+    {
+        foreach (var v in vols.Where(x => x.Name.StartsWith("VoiceRU")))
+        {
+            if (!Updater.Same(Updater.Find(g, MV + v.File) ?? "", v.Size, v.Sha, cancel)) return false;
+            done(v.Size);
+        }
+        return true;
+    }
+    public static long VoiceSize { get { return vols.Where(x => x.Name.StartsWith("VoiceRU")).Sum(x => x.Size); } }
 
     // В релизе m русские голоса те же, что в первой сборке, только в Ogg: заменять их незачем
     public static bool Same(Manifest m) { return ogg.Count > 0 && ogg.All(v => m.Packs.Any(p => p.Files.Any(f => f.Path == MV + v.File && f.Sha == v.Sha))); }

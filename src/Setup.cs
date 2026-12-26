@@ -4,6 +4,7 @@
 //   Setup.exe /silent /dir:"<игра>" [/uninstall] [/addons:<Id,Id|none>] [/onlyaddons] [/api:<D3D11|D3D12|Vulkan>] [/voice:<RU|PL|RU,PL>] [/log:"<файл>"]   код 0 — успех
 //   Setup.exe /silent /onlyvoice /voice:<…> /dir:"<игра>" — сменить озвучку у стоящего мода (Voice.cs)
 //   Setup.exe /silent /convert /dir:"<игра>" — первую сборку переложить в новые тома, докачав только недостающее (Convert.cs)
+//   Setup.exe /silent /check [/repair] /dir:"<игра>" — сверить файлы мода с суммами релиза; /repair — испорченные скачать заново, /aside — чужие тома с текстом убрать в Data\Отключено
 //   Setup.exe /silent /update [/dir:"<игра>"] [/log:…] — обновления из сети (Update.cs)
 using System;
 using System.Collections.Generic;
@@ -18,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Архолос 2.0 - русская сборка: установка")]
 [assembly: AssemblyProduct("Архолос 2.0 - русская сборка")]
-[assembly: AssemblyVersion("1.0.0.5")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
+[assembly: AssemblyVersion("1.0.0.6")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
 
 class Item { public string Path, Sha; public long Size; }
 
@@ -197,7 +198,7 @@ class Engine
         var src = Source(g);
         if (src == null && !IsInstalled(g))
             return Updater.On ? "Файлов мода рядом с установщиком нет, их нужно скачать, а связи с сервером нет. Проверьте интернет и нажмите «Проверить обновления»."
-                              : "Сборки в этой папке нет. Этот пакет только обновляет дополнения - сначала поставьте полную сборку.";
+                              : "Сборки в этой папке нет. Этот пакет только обновляет плагины - сначала поставьте полную сборку.";
         // Уже стоит — место спросит сама переустановка: менять дополнения можно и без него
         string no = src == null || IsInstalled(g) ? null : Space(g, src);
         if (no != null) return no;
@@ -207,6 +208,8 @@ class Engine
             warn = "Не найден Microsoft Visual C++ 2015-2022 (x86). Без него игра не запустится - установите его с сайта Microsoft.";
         else if (!IsInstalled(g) && Directory.Exists(Path.Combine(g, "Data\\Plugins")) && Directory.GetFiles(Path.Combine(g, "Data\\Plugins"), "*.vdf").Length > 0)
             warn = "В папке есть другие плагины. С модом они не проверялись.";
+        var alien = Alien.Find(g);
+        if (alien.Count > 0) warn = (warn == null ? "" : warn + "\r\n\r\n") + Alien.Text(alien) + (IsInstalled(g) ? " Нажмите «Проверить файлы»: установщик предложит убрать " + (alien.Count > 1 ? "их." : "его.") : " Если это другой перевод Архолоса, уберите его из папки игры.");
         return null;
     }
 
@@ -447,8 +450,8 @@ class MainForm : Form
 {
     readonly Engine eng = new Engine();
     readonly TextBox path = new TextBox();
-    readonly Button browse = Ui.Plain(new Button()), go = Ui.Main(new Button()), remove = Ui.Plain(new Button()), close = Ui.Plain(new Button()), more = Ui.Plain(new Button()),
-        gfx = Ui.Plain(new Button()), sound = Ui.Plain(new Button()), menu = Ui.Plain(new Button()), play = Ui.Main(new Button()), renew = Ui.Plain(new Button()), again = Ui.Plain(new Button()), voice = Ui.Plain(new Button());
+    readonly Button browse = Ui.Plain(new Button()), go = Ui.Main(new Button()), remove = Ui.Link(new Button()), close = Ui.Plain(new Button()), more = Ui.Plain(new Button()),
+        gfx = Ui.Plain(new Button()), sound = Ui.Plain(new Button()), menu = Ui.Plain(new Button()), play = Ui.Main(new Button()), renew = Ui.Link(new Button()), again = Ui.Link(new Button()), voice = Ui.Plain(new Button());
     readonly Label head = new Label(), hint = new Label(), state = new Label();
     readonly ProgressBar bar = new ProgressBar();
     readonly bool uninstallMode;
@@ -471,24 +474,25 @@ class MainForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (ArgumentException) { }
         using (var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("back.jpg")) if (st != null) art = new Bitmap(st);
 
-        hintText = uninstall ? "Файлы мода и дополнения будут удалены, заменённые файлы - возвращены. Сохранения останутся."
+        hintText = uninstall ? "Файлы мода и плагины будут удалены, заменённые файлы - возвращены. Сохранения останутся."
                              : "";
         head.Font = new Font("Segoe UI Semibold", 16f); head.Location = new Point(596, 214); head.AutoSize = true;
         hint.SetBounds(598, 252, 490, 46);
         path.SetBounds(600, 306, 376, 26); path.ReadOnly = uninstall;
         browse.Text = "Обзор..."; browse.SetBounds(984, 303, 104, 31);
-        state.SetBounds(598, 346, 490, 150);
-        bar.SetBounds(600, 506, 488, 10); bar.Visible = false;
-        more.Text = "Дополнения"; more.SetBounds(600, 526, 146, 38);
-        gfx.Text = "Графика"; gfx.SetBounds(754, 526, 124, 38);
-        go.SetBounds(908, 526, 180, 38);
-        again.Text = "Переустановить"; again.SetBounds(600, 573, 146, 34);
-        voice.Text = "Озвучка"; voice.SetBounds(754, 573, 124, 34);
-        menu.Text = "В меню"; menu.SetBounds(600, 526, 146, 38);
-        play.Text = "Играть"; play.SetBounds(908, 526, 180, 38);
-        remove.Text = "Удалить мод"; remove.SetBounds(600, 616, 146, 34);
-        renew.SetBounds(754, 616, 172, 34); renew.Visible = !uninstall && Updater.On;
-        sound.SetBounds(934, 616, 44, 34); sound.Visible = !uninstall && Music.Available;
+        state.SetBounds(598, 346, 490, 186);
+        bar.SetBounds(600, 542, 488, 10); bar.Visible = false;
+        more.Text = "Плагины"; more.SetBounds(600, 562, 94, 38);
+        gfx.Text = "Графика"; gfx.SetBounds(702, 562, 94, 38);
+        go.SetBounds(908, 562, 180, 38);
+        // Редкие действия — строкой ссылок внизу: главное окно не должно быть стеной кнопок (USER 2026-12-26)
+        again.Text = "Проверить файлы"; again.SetBounds(740, 616, 118, 34);
+        voice.Text = "Озвучка"; voice.SetBounds(804, 562, 94, 38);
+        menu.Text = "В меню"; menu.SetBounds(600, 562, 146, 38);
+        play.Text = "Играть"; play.SetBounds(908, 562, 180, 38);
+        remove.Text = "Удалить мод"; remove.SetBounds(858, 616, 87, 34);
+        renew.SetBounds(590, 616, 150, 34); renew.Font = again.Font = remove.Font = new Font("Segoe UI", 9f); renew.Visible = !uninstall && Updater.On;
+        sound.SetBounds(947, 616, 31, 34); sound.Visible = !uninstall && Music.Available;
         close.SetBounds(984, 616, 104, 34);
         path.Anchor = browse.Anchor = head.Anchor = hint.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         state.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
@@ -508,7 +512,7 @@ class MainForm : Form
         more.Click += delegate { Start(Job.Plugins); };
         gfx.Click += delegate { Start(Job.Graphics); };
         renew.Click += delegate { if (plan != null && plan.Any) Start(Job.Update); else CheckNews(true); };
-        again.Click += delegate { Start(Job.Base); };
+        again.Click += delegate { Start(Job.Check); };
         voice.Click += delegate { Start(Job.Voice); };
         menu.Click += delegate { Home(); };
         play.Click += delegate { Play(); };
@@ -528,7 +532,7 @@ class MainForm : Form
         Ui.Scale(this);
     }
 
-    enum Job { Base, Plugins, Graphics, Remove, Update, Convert, Voice }
+    enum Job { Base, Plugins, Graphics, Remove, Update, Convert, Voice, Check, Repair }
 
     void Note() { sound.Text = Music.On ? "\u266B" : "\u2715"; }
 
@@ -581,13 +585,14 @@ class MainForm : Form
         var v = inst ? Voices.Have(g) : Voices.Default;
         long load = src == null || inst ? 0 : Updater.ToLoad(Voices.Packs(src, v)), size = src == null ? eng.Total : Voices.Bytes(src.Packs, v);
         hint.Text = string.Format("Нужна папка с Готикой 2 «Ночь Ворона» и Union. Мод займёт {0:0.0} ГБ{1}. Реестр Windows не меняется.", size / 1e9, load > 0 ? string.Format(", скачать нужно {0:0.0} ГБ", load / 1e9) : "");
+        if (inst) hint.Text = (have == "" ? "Первая сборка." : "Сборка " + have + ".") + " Озвучка: " + (v.Count > 1 ? "русская и польская." : v[0] == "RU" ? "русская." : "польская.") + " Сохранения при любых изменениях остаются.";
         plan = Updater.News == null || Engine.NoBin != null ? null : new Plan(Updater.News, g);
         Version x, y;
         bool same = src != null && have == src.Mod.ToString(), newer = src != null && Version.TryParse(have, out x) && Version.TryParse(src.Mod.ToString(), out y) && x > y;
         bool part = PartOnly(src);
-        head.Text = inst ? "Архолос 2.0 уже установлен" : src != null || Updater.On ? "Установка мода" : "Дополнения Архолоса 2.0";
-        again.Visible = inst && (same || newer);
-        go.Visible = !again.Visible && (src != null || !inst && Updater.On);
+        head.Text = inst ? "Архолос 2.0 уже установлен" : src != null || Updater.On ? "Установка мода" : "Плагины Архолоса 2.0";
+        again.Visible = inst && same;
+        go.Visible = !(inst && (same || newer)) && (src != null || !inst && Updater.On);
         play.Visible = inst && !go.Visible && err == null;
         play.Enabled = true; again.Enabled = err == null;
         AcceptButton = First;
@@ -597,17 +602,19 @@ class MainForm : Form
         if (src == null && !inst && checking) Say("Узнаю, что нужно скачать...", Ui.Ink);
         else if (err != null) Say(err, Ui.Bad);
         else if (warn != null) Say(warn, Ui.Warn);
-        else if (upd != "" && (same || src == null)) Say("Можно обновить: " + upd + ". Откройте «Дополнения» или «Графика» и нажмите «Применить».", Ui.Good);
+        else if (upd != "" && (same || src == null)) Say("Можно обновить: " + upd + ". Откройте «Плагины» или «Графика» и нажмите «Применить».", Ui.Good);
         else if (src == null && !more.Visible) Say("Мод установлен, сборка " + have + ". Можно играть.", Ui.Good);
         else if (src == null) Say("Мод установлен. Можно играть.", Ui.Good);
         else if (!inst) Say("Папка подходит, можно устанавливать.", Ui.Good);
         else if (same) Say(plan != null && !plan.Any ? "Мод установлен, версия свежая. Можно играть." : "Мод установлен. Можно играть.", Ui.Good);
         else if (Converter.Offer(g, src)) Say(string.Format("Здесь стоит наша первая сборка, вышла {0}. Мод не придётся качать заново: почти всё нужное уже есть на диске. Скачать {1} МБ. Нажмите «Обновить мод».", src.Mod, Math.Max(1, Converter.ToLoad(src, v) >> 20)), Ui.Good);
         else if (part) Say("Здесь стоит сборка " + have + ".", Ui.Good);
-        else if (newer) Say("Здесь стоит сборка " + have + ", а в папке data - прежняя, " + src.Mod + ". Переустановка вернёт её.", Ui.Warn);
+        else if (newer) Say("Здесь стоит сборка " + have + ", она новее, чем в папке data. Можно играть.", Ui.Good);
         else Say("Здесь стоит " + (have == "" ? "наша первая сборка" : "сборка " + have) + (src == Updater.News ? ", вышла " : ", в пакете - ") + src.Mod + ". «Обновить мод» заменит файлы мода. Сохранения, плагины и настройки останутся.", Ui.Good);
         renew.Enabled = !checking && Engine.NoBin == null;
-        renew.Text = plan != null && plan.Any ? "Скачать обновления" : "Проверить обновления";
+        bool fresh = plan != null && plan.Any;
+        renew.Text = fresh ? "Скачать обновления" : "Проверить обновления";
+        if (fresh) Ui.Main(renew); else Ui.Link(renew);
         if (plan != null && plan.Text != "") Say((state.Text + "\r\n\r\n" + plan.Text).Trim(), state.ForeColor);
     }
 
@@ -696,12 +703,13 @@ class MainForm : Form
             Open(p, () => { p.Choice.Apply(add); Run(g, job, add, p.Choice.Api); }, null);
         }
         else if (job == Job.Plugins) Open(new AddonsPage(add, true), () => Run(g, job, add, null), null);
+        else if (job == Job.Check) Run(g, job, add, null);
         else if (job == Job.Voice) PickVoice(g, src, job, "Применить", () => Run(g, job, null, null), null);
         else if (!was) Wizard(g, src, add, add == null ? null : Render.Current(g, add));
         // Первая сборка, а весь мод лежит рядом: качать нечего, но озвучку выбрать можно
         else if (Converter.Fits(g)) PickVoice(g, src, job, "Обновить", () => Run(g, job, add, null), null);
         // При переустановке базы выбор прежний
-        else if (Engine.Installed(g) != src.Mod.ToString() || MessageBox.Show(this, "Эта версия уже установлена. Установить её заново? Сохранения и дополнения останутся." + (Updater.ToLoad(Voices.Packs(src, Voices.Have(g))) > 0 ? string.Format("\r\n\r\nФайлы мода придётся скачать: {0:0.0} ГБ.", Updater.ToLoad(Voices.Packs(src, Voices.Have(g))) / 1e9) : ""), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        else
             Run(g, job, add, null);
     }
 
@@ -793,6 +801,14 @@ class MainForm : Form
                     if (add != null) Updater.FetchAddons(add.FindAll(x => x.On && (!x.Installed || x.Old)), show, () => eng.Cancel); // раньше мода: не скачалось — ничего не тронуто
                     if (job == Job.Base) eng.Install(g, show);
                     if (job == Job.Convert) Converter.Run(eng, g, Engine.Source(g), show);
+                    if (job == Job.Check)
+                    {
+                        int n;
+                        bad = Updater.Check(g, Engine.Source(g), show, () => eng.Cancel, out n);
+                        BeginInvoke((Action)(() => Checked(g, n, add)));
+                        return;
+                    }
+                    if (job == Job.Repair) Updater.Repair(eng, g, Engine.Source(g), bad, show, () => eng.Cancel);
                     if (job == Job.Voice) Voices.Apply(eng, g, Engine.Source(g), eng.Want(g), show);
                     baseDone = job == Job.Base || job == Job.Convert;
                     if (add != null) AddonSet.Apply(g, add, show, () => eng.Cancel);
@@ -802,7 +818,7 @@ class MainForm : Form
             }
             catch (SetupError e) { err = e.Message; }
             catch (Exception e) { err = "Ошибка: " + e.Message; }
-            if (err != null && baseDone) err = "Мод установлен, но без части дополнений. " + err;
+            if (err != null && baseDone) err = "Мод установлен, но без части плагинов. " + err;
             BeginInvoke((Action)(() =>
             {
                 if (!restart) { Done(g, job, err); return; }
@@ -815,15 +831,38 @@ class MainForm : Form
         th.Start();
     }
 
+    List<Item> bad = new List<Item>(); // что нашла последняя проверка
+
+    // Проверка закончена: всё цело или спросить, исправлять ли. Плагины чинит обычная установка: не та сумма — поставит заново
+    void Checked(string g, int count, List<Addon> add)
+    {
+        busy = false;
+        var alien = Alien.Find(g);
+        if (alien.Count > 0 && MessageBox.Show(this, Alien.Text(alien) + "\r\n\r\nОбычно это другой перевод Архолоса. Вместе с нашим он может ломать игру, особенно после обновления мода.\r\n\r\nПеренести в папку Data\\Отключено? Ничего не удалится, вернуть можно в любой момент.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            try { Alien.Move(g, alien); alien.Clear(); }
+            catch (Exception e) { Home(); Say("Не удалось перенести файл: " + e.Message, Ui.Bad); return; }
+        Home();
+        var plug = add == null ? new List<Addon>() : add.FindAll(x => x.Old);
+        if (bad.Count + plug.Count == 0) { if (alien.Count == 0) Say("Проверено файлов мода: " + count + ". Все на месте и целы, плагины тоже.", Ui.Good); return; }
+        var l = bad.ConvertAll(f => Path.GetFileName(f.Path));
+        l.AddRange(plug.ConvertAll(x => x.Name + " (плагин)"));
+        string names = string.Join(", ", l.GetRange(0, Math.Min(8, l.Count)).ToArray()) + (l.Count > 8 ? " и ещё " + (l.Count - 8) : "");
+        long load = Updater.ToRepair(Engine.Source(g), bad);
+        Say("Повреждены или потеряны: " + names + ".", Ui.Warn);
+        if (MessageBox.Show(this, "Повреждены или потеряны:\r\n\r\n" + names + "\r\n\r\nИсправить? " + (load > 0 ? "Скачать нужно " + Gb(load) + ". " : "") + "Сохранения и настройки останутся.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            Run(g, Job.Repair, add, null);
+    }
+
     void Done(string g, Job job, string err)
     {
         busy = false;
         if (err != null) { Home(); Say(err, Ui.Bad); return; }
+        if (job == Job.Repair) { Updater.Clean(); Home(); Say("Исправлено, теперь все файлы на месте. Можно играть.", Ui.Good); return; }
         if (job == Job.Update) { Home(); Say(("Обновления установлены.\r\n\r\n" + state.Text).Trim(), Ui.Good); return; }
         // Экран «Готово»: полсекунды без кнопок, чтобы второй щелчок по «Установить» ничего не запустил
         done = true;
         Engine.Remember(job == Job.Remove ? null : g);
-        head.Text = job == Job.Remove ? "Мод удалён" : job == Job.Plugins ? "Дополнения готовы" : job == Job.Graphics ? "Графика изменена" : job == Job.Voice ? "Озвучка готова" : "Мод установлен";
+        head.Text = job == Job.Remove ? "Мод удалён" : job == Job.Plugins ? "Плагины готовы" : job == Job.Graphics ? "Графика изменена" : job == Job.Voice ? "Озвучка готова" : "Мод установлен";
         head.ForeColor = Ui.Good;
         hint.Text = job == Job.Remove ? "Сохранения остались в папке игры." : "Папка: " + g;
         path.Visible = browse.Visible = go.Visible = remove.Visible = more.Visible = gfx.Visible = voice.Visible = renew.Visible = again.Visible = bar.Visible = false;
@@ -910,7 +949,7 @@ static class Program
                 string g = Engine.Normalize(dir ?? "");
                 string want = Arg(a, "/addons:");
                 bool update = Arg(a, "/update") != null, only = Arg(a, "/onlyaddons") != null, conv = Arg(a, "/convert") != null, onlyVoice = Arg(a, "/onlyvoice") != null;
-                string voice = Arg(a, "/voice:");
+                string voice = Arg(a, "/voice:"); bool check = Arg(a, "/check") != null;
                 if (voice != null) e.Voice = Voices.Parse(voice); else if (onlyVoice) throw new SetupError("Не указано, какая озвучка: /voice:RU,PL.");
                 if (update && !Updater.On) throw new SetupError("Адрес обновлений не задан.");
                 if (Updater.On && !un && (update || Engine.Source(g) == null || !AddonSet.Available))
@@ -919,6 +958,18 @@ static class Program
                 else if (update)
                 {
                     if (Updater.Apply(new Plan(Updater.News, g), e, g, (x, s) => { }, () => false)) { Updater.Restart(g); return 0; }
+                }
+                else if (check)
+                {
+                    int n;
+                    var m = Engine.Source(g);
+                    var bad = Updater.Check(g, m, (x, s) => { }, () => false, out n);
+                    if (Arg(a, "/repair") != null) Updater.Repair(e, g, m, bad, (x, s) => { }, () => false);
+                    else if (bad.Count > 0) throw new SetupError("Повреждены или потеряны: " + string.Join(", ", bad.ConvertAll(f => f.Path).ToArray()));
+                    Updater.Clean();
+                    var alien = Alien.Find(g);
+                    if (alien.Count > 0 && Arg(a, "/aside") != null) Alien.Move(g, alien);
+                    else if (alien.Count > 0) throw new SetupError(Alien.Text(alien));
                 }
                 else if (onlyVoice) { Voices.Apply(e, g, Engine.Source(g), e.Voice, (x, s) => { }); e.AddonsDone(g); }
                 else

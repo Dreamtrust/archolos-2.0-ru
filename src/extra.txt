@@ -33,6 +33,7 @@
 0|System\Archolos2_RU.ini
 0|System\Archolos2_RU_Hardcore.ini
 0|System\BinkW32.dll
+0|System\COM_SKYFIX.PATCH
 0|System\GD3D11\ZENResources\ARCHOLOS_ENDGAME.INI
 0|System\KmDiscord.dll
 0|System\KmLib.dll

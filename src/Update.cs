@@ -118,9 +118,12 @@ class Plan
         }
         Version ver;
         // Нет A2_Main.mod — раскладка первой базы: её меняет только полная установка
-        if (m.Packs.Count == 0 || !Engine.IsInstalled(g) || !Version.TryParse(Engine.Installed(g), out ver) || ver >= m.Mod || Updater.Find(g, "Data\\modvdf\\A2_Main.mod") == null) return;
+        if (m.Packs.Count == 0 || !Engine.IsInstalled(g) || !Version.TryParse(Engine.Installed(g), out ver) || ver >= m.Mod || Updater.Find(g, "Data\\modvdf\\A2_Main.mod") == null || Converter.Fits(g)) return;
         Mod = true;
-        Packs = m.Packs.Where(p => p.Since > ver || p.Files.Any(f => Updater.Find(g, f.Path) == null)).ToList();
+        // Голоса первой сборки (Convert.cs): пока в релизе те же реплики — не трогаем; сменились — нужен весь новый набор
+        bool old = Converter.OldVoice(g), keep = old && Converter.Same(m);
+        var voice = Voices.Have(g); // чего игрок не ставил, то и не качаем
+        Packs = Voices.Packs(m, voice).Where(p => !(keep && Converter.Voice(p)) && (p.Since > ver || old && Converter.Voice(p) || p.Files.Any(f => !Voices.Skip(voice, f.Path) && Updater.Find(g, f.Path) == null))).ToList();
     }
 
     public bool Any { get { return Setup || List || Mod; } }
@@ -457,8 +460,10 @@ static class Updater
         eng.Fit(p.M);
         Engine.EnsureNotRunning(g);
         progress(0, "Проверяю установленные файлы...");
+        bool old = Converter.OldVoice(g), keep = old && Converter.Same(p.M);
         // Заменённое в прошлый, прерванный раз не качаем снова
-        Func<Item, bool> stale = f => { string d = Find(g, f.Path); return d == null || !Same(d, f.Size, f.Sha, cancel); };
+        var have = Voices.Have(g);
+        Func<Item, bool> stale = f => { if (Voices.Skip(have, f.Path)) return false; string d = Find(g, f.Path); return d == null || !Same(d, f.Size, f.Sha, cancel); };
         var packs = p.Packs.Where(x => x.Files.Any(stale)).ToList();
         if (packs.Count > 0)
         {
@@ -481,8 +486,11 @@ static class Updater
                     if (!stale(f)) continue;
                     string fresh = Path.Combine(tmp, f.Path);
                     if (!Same(fresh, f.Size, f.Sha, cancel)) throw new SetupError("Контрольная сумма не сошлась: " + f.Path + ". Прежний файл на месте.");
+                    if (keep) Converter.Fix(fresh, f.Path);
                     Engine.EnsureNotRunning(g); // пока качали, игру могли запустить, а тома — переехать
                     string dst = Find(g, f.Path) ?? Path.Combine(g, f.Path);
+                    // Новые голоса и пункты уже на месте, третий том старых больше не нужен
+                    if (old && !keep && f.Path.EndsWith("\\patch.txt")) foreach (string v in Engine.Places(g, "Data\\modvdf\\A2_VoiceRU3.mod")) Engine.Del(v);
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
                     Swap(fresh, dst, fresh + ".old");
                     Engine.Del(fresh + ".old");

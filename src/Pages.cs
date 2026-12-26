@@ -1,4 +1,4 @@
-// Окна установщика: Ui — цвета и кнопки, Page — страница внутри главного окна, GraphicsPage и AddonsPage — выбор рендера и плагинов.
+// Окна установщика: Ui — цвета и кнопки, Page — страница внутри главного окна, FirstPage — что делать с первой сборкой, VoicePage — озвучка, GraphicsPage и AddonsPage — выбор рендера и плагинов.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -91,6 +91,73 @@ class Page : Form
         try { pic.Image = Image.FromStream(new MemoryStream(File.ReadAllBytes(file))); } // GIF PictureBox проигрывает сам
         catch (ArgumentException) { }
         catch (IOException) { }
+    }
+}
+
+// Стоит первая сборка: разложить её файлы или скачать мод заново
+class FirstPage : Page
+{
+    readonly RadioButton keep;
+    public bool Keep { get { return keep.Checked; } }
+
+    public FirstPage(long part, long whole, bool cur)
+        : base("Здесь стоит первая сборка", "Сохранения, дополнения и настройки останутся в обоих случаях.", "Далее")
+    {
+        keep = Row(96, "Использовать файлы, которые уже есть", string.Format("Скачать {0}. Файлы первой сборки разложатся по-новому прямо на диске, на это время нужно около 6 ГБ свободного места. Русская озвучка останется той же.", MainForm.Gb(part)), cur);
+        Row(196, "Скачать мод заново", string.Format("Скачать {0}. Все файлы мода заменятся новыми. Русская озвучка в новой сборке сжата сильнее, поэтому места мод займёт меньше.", MainForm.Gb(whole)), !cur);
+        Ui.Scale(this);
+    }
+
+    RadioButton Row(int y, string name, string note, bool on)
+    {
+        var b = new RadioButton { Text = name, Checked = on, Font = new Font("Segoe UI Semibold", 12f), Location = new Point(24, y), AutoSize = true, ForeColor = Ui.Ink, UseMnemonic = false };
+        var n = new Label { Text = note, ForeColor = Ui.Dim, Bounds = new Rectangle(43, y + 30, 760, 44), UseMnemonic = false };
+        n.Click += delegate { b.Checked = true; };
+        Controls.AddRange(new Control[] { b, n });
+        return b;
+    }
+}
+
+// Озвучка. have — что стоит сейчас (null — мод только ставится); cost — итог для выбора: { текст, почему нельзя }
+class VoicePage : Page
+{
+    readonly List<string> have;
+    readonly Func<List<string>, string[]> cost;
+    readonly CheckBox[] box = new CheckBox[2];
+    readonly Label total = new Label();
+    public List<string> Choice { get { return Voices.All.Where((x, i) => box[i].Checked).ToList(); } }
+
+    public VoicePage(List<string> cur, List<string> have, string ok, Func<List<string>, string[]> cost)
+        : base("Озвучка", have != null ? "Снятая галочка убирает озвучку с диска. Перед сменой закройте игру." : "Добавить или убрать озвучку можно и позже, этим же установщиком.", ok)
+    {
+        this.have = have; this.cost = cost;
+        Row(0, 96, "Русская", "Старые реплики на русском. Новых реплик версии 2.0 (примерно каждая шестая) на русском нет, они на польском.", cur);
+        Row(1, 176, "Польская", "Все реплики на польском, текст русский.", cur);
+        Controls.Add(new Label { Text = "У каждой озвучки свои пункты в окне запуска: обычный и Hardcore. Сохранения у русской и польской общие, переключаться можно когда угодно; у Hardcore сохранения отдельные.", ForeColor = Ui.Dim, Bounds = new Rectangle(24, 262, 800, 44), UseMnemonic = false });
+        total.SetBounds(20, 632, 820, 40); total.TextAlign = ContentAlignment.MiddleLeft; total.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+        Controls.Add(total);
+        Sum();
+        Ui.Scale(this);
+    }
+
+    void Row(int i, int y, string name, string note, List<string> cur)
+    {
+        var b = box[i] = new CheckBox { Text = name + (have != null && have.Contains(Voices.All[i]) ? "  (стоит)" : ""), Checked = cur.Contains(Voices.All[i]), Font = new Font("Segoe UI Semibold", 12f), Location = new Point(24, y), AutoSize = true, ForeColor = Ui.Ink, UseMnemonic = false };
+        b.CheckedChanged += delegate { Sum(); };
+        var n = new Label { Text = note, ForeColor = Ui.Dim, Bounds = new Rectangle(43, y + 30, 760, 40), UseMnemonic = false };
+        n.Click += delegate { b.Checked = !b.Checked; };
+        Controls.AddRange(new Control[] { b, n });
+    }
+
+    void Sum()
+    {
+        if (box[0] == null || box[1] == null) return;
+        var v = Choice;
+        var r = cost(v);
+        bool same = have != null && v.Count == have.Count && v.All(have.Contains);
+        total.Text = r[1] ?? (r[0] != "" ? r[0] : same ? "Ничего не изменится." : "Скачивать ничего не нужно.");
+        total.ForeColor = r[1] != null ? Ui.Bad : Ui.Ink;
+        go.Enabled = r[1] == null && (!same || r[0] != "");
     }
 }
 

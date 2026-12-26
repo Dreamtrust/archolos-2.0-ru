@@ -1,4 +1,4 @@
-#2.0.1.3
+#2.0.1.4
 60971581|Data\modvdf\A2_Main.mod
 419259358|Data\modvdf\A2_Worlds.mod
 1211700191|Data\modvdf\A2_Textures.mod
@@ -20,11 +20,12 @@
 339456|System\BinkW32.dll
 410598|System\km.ico
 441|System\GD3D11\ZENResources\ARCHOLOS_ENDGAME.INI
+200|System\COM_SKYFIX.PATCH
 1056|System\Archolos2_RU.ini
 1122|System\Archolos2_RU_Hardcore.ini
 1034|System\Archolos2_PL.ini
 1100|System\Archolos2_PL_Hardcore.ini
-5139|Archolos2_RU\ПРОЧТИ.txt
+5612|Archolos2_RU\ПРОЧТИ.txt
 13012|Archolos2_RU\GothicMOD-License.txt
 7360|Archolos2_RU\ThirdPartyNotices.txt
 14195|Archolos2_RU\Озвучка - авторы.txt

@@ -33,7 +33,7 @@ class Addon
             else if (l[0] == '>') { int i = l.IndexOf('|'); a.Files.Add(new Item { Size = long.Parse(l.Substring(1, i - 1)), Path = l.Substring(i + 1) }); }
             else if (l[0] == '~') a.Clean.Add(l.Substring(1));
             else if (l[0] == '$') { int i = l.IndexOf('|'); a.Md5 = l.Substring(1, i - 1); a.Main = l.Substring(i + 1); }
-            else if (l[0] == '+') a.Preset.Add(l.Substring(1));   // наш файл настроек: addons\preset\<имя>, кладём, только если своего нет
+            else if (l[0] == '+') a.Preset.Add(l.Substring(1));   // наш файл настроек: addons\preset\<имя>, кладём, только если своего нет; «новое место|прежнее» — плагин сам переносит оттуда
             else if (l[0] == '!') a.Ini.Add(l.Substring(1));      // «секция|ключ=значение» в Gothic.INI, только если такого ключа нет
             else if (l[0] == '?') { int i = l.IndexOf('|'); a.Rival = l.Substring(1, i - 1); a.RivalNote = l.Substring(i + 1); }
             else if (l[0] == '@') a.Url = l.Substring(1).Trim();
@@ -181,9 +181,10 @@ class AddonSet
         var fresh = new List<string>();
         foreach (string p in a.Preset)
         {
-            if (!File.Exists(Path.Combine(g, p))) fresh.Add(p);
-            else if (old == null || !old.Clean.Contains(p, StringComparer.OrdinalIgnoreCase)) continue; // файл игрока: не тронем и при снятии
-            now.Clean.Add(p);
+            string[] at = p.Split('|'); // лежит на прежнем месте — тоже «есть»: плагин перенесёт его сам
+            if (!at.Any(x => File.Exists(Path.Combine(g, x)))) fresh.Add(at[0]);
+            else if (old == null || !at.Any(x => old.Clean.Contains(x, StringComparer.OrdinalIgnoreCase))) continue; // файл игрока: не тронем и при снятии
+            now.Clean.AddRange(at);
         }
         foreach (var it in a.Files)
         {
@@ -279,6 +280,7 @@ class AddonSet
                 foreach (string f in Directory.GetFiles(d, n)) if (!keepIni || !f.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)) Engine.Del(f);
                 foreach (string x in Directory.GetDirectories(d, n))
                     if ((new DirectoryInfo(x).Attributes & FileAttributes.ReparsePoint) == 0) Directory.Delete(x, true);
+                if (n.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) && d.EndsWith("\\ConfigPlugins", StringComparison.OrdinalIgnoreCase) && Directory.GetFileSystemEntries(d).Length == 0) Directory.Delete(d); // папка настроек плагинов
             }
         foreach (string p in a.Files) Back(g, id, p, a.Saved.Contains(p));
         s.Remove(id);

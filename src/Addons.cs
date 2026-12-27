@@ -359,13 +359,13 @@ class Render
     {
         var r = new List<Render>();
         if (l.Any(a => Is(a) && a.Foreign)) r.Add(new Render { Id = "", Text = "Свой рендер", Note = "В игре уже стоит рендер, поставленный отдельно. Оставить как есть." });
+        if (l.Any(a => a.Id == "GD3D11SK")) r.Add(new Render { Id = "GD3D11SK", Text = "GD3D11 SaiyansKing SK11 - DirectX 11", Note = "Картинка проще, зато стабильнее и обычно больше FPS. Если не уверены, берите его." });
         if (l.Any(a => a.Id == "GD3D11"))
         {
-            r.Add(new Render { Id = "GD3D11", Api = "D3D11", Text = "GD3D11 kirides - DirectX 11", Note = "Современная графика, обычный режим. Если не уверены, берите его." });
+            r.Add(new Render { Id = "GD3D11", Api = "D3D11", Text = "GD3D11 kirides - DirectX 11", Note = "Больше эффектов, но FPS обычно ниже, чем у SK11." });
             r.Add(new Render { Id = "GD3D11", Api = "D3D12", Text = "GD3D11 kirides - DirectX 12", Note = "Картинка красивее. На части видеокарт NVIDIA бывают вылеты." });
             r.Add(new Render { Id = "GD3D11", Api = "Vulkan", Text = "GD3D11 kirides - Vulkan", Note = "Похож на DirectX 12, но пробный: работает не на всех видеокартах." });
         }
-        if (l.Any(a => a.Id == "GD3D11SK")) r.Add(new Render { Id = "GD3D11SK", Text = "GD3D11 SaiyansKing SK11 - DirectX 11", Note = "Картинка проще, зато стабильнее и обычно больше FPS." });
         if (l.Any(a => a.Id == "GD3D11SK9")) r.Add(new Render { Id = "GD3D11SK9", Text = "GD3D11 SaiyansKing SK9 - DirectX 11", Note = "Для Windows 7. На Windows 10 и 11 берите SK11." });
         if (l.Any(a => a.Id == "GD3D11ALT")) r.Add(new Render { Id = "GD3D11ALT", Text = "LegacyAltRenderer - DirectX 9", Note = "Вид обычной Готики. Если видеокарта не тянет DirectX 11." });
         r.Add(new Render { Id = null, Text = "Оригинальная графика", Note = "Без рендера, как в обычной Готике 2." });

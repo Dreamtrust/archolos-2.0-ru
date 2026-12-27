@@ -1,5 +1,5 @@
-#2.0.1.5
-60924234|Data\modvdf\A2_Main.mod
+#2.0.1.6
+60924647|Data\modvdf\A2_Main.mod
 419259358|Data\modvdf\A2_Worlds.mod
 1211700191|Data\modvdf\A2_Textures.mod
 229486611|Data\modvdf\A2_Anims.mod

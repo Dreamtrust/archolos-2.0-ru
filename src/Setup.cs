@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Архолос 2.0 - русская сборка: установка")]
 [assembly: AssemblyProduct("Архолос 2.0 - русская сборка")]
-[assembly: AssemblyVersion("1.0.0.8")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
+[assembly: AssemblyVersion("1.0.0.9")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
 
 class Item { public string Path, Sha; public long Size; }
 

@@ -37,11 +37,11 @@
 ?zFont*|хватит одного из них.
 @https://rpgrussia.com/resources/zfontstyles-shrifty-igry-na-ljuboj-vkus.4647/
 !ZFONTSTYLES|fontIndex=27
-!ZFONTSTYLES|bookFontIndex=29
+!ZFONTSTYLES|bookFontIndex=38
 !ZFONTSTYLES|boldSlider=0.100000001
 !ZFONTSTYLES|bookBoldSlider=0.100000001
-!ZFONTSTYLES|sizeSlider=0.600000024
-!ZFONTSTYLES|bookSizeSlider=0.600000024
+!ZFONTSTYLES|sizeSlider=0.550000012
+!ZFONTSTYLES|bookSizeSlider=0.550000012
 !ZFONTSTYLES|shadowMode=0
 [zUnionWisp|Огонёк и быстрый сбор|3|0|Интерфейс]
 Живой спутник и быстрый сбор добычи

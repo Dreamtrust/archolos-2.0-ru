@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Архолос 2.0 - русская сборка: установка")]
 [assembly: AssemblyProduct("Архолос 2.0 - русская сборка")]
-[assembly: AssemblyVersion("1.0.0.6")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
+[assembly: AssemblyVersion("1.0.0.7")] // поднимать с каждым релизом: по ней установщик обновляет сам себя
 
 class Item { public string Path, Sha; public long Size; }
 
@@ -519,7 +519,7 @@ class MainForm : Form
         close.Click += delegate { Close(); };
         sound.Click += delegate { Music.Toggle(); Note(); };
         Shown += delegate { ActiveControl = First.Visible && First.Enabled ? First : close; if (sound.Visible) Music.Start(); Note(); if (renew.Visible) CheckNews(false); };
-        FormClosed += delegate { Music.Stop(); };
+        FormClosed += delegate { Music.Close(); };
         FormClosing += (s, e) =>
         {
             if (!busy) return;
@@ -883,36 +883,6 @@ class MainForm : Form
         string sys = Path.Combine(Engine.Normalize(path.Text), "System");
         try { Process.Start(new ProcessStartInfo(Path.Combine(sys, "GothicStarter.exe")) { WorkingDirectory = sys, UseShellExecute = true }); Close(); }
         catch (System.ComponentModel.Win32Exception e) { Say("Не удалось запустить игру: " + e.Message, Ui.Bad); }
-    }
-}
-
-// Музыка главного меню мода: bin\\menu.mp3 через MCI. Нет файла или звука — просто тихо
-static class Music
-{
-    static string File { get { return Path.Combine(Engine.ExeDir, "bin\\menu.mp3"); } }
-    static string Flag { get { return Path.Combine(Engine.ExeDir, "nomusic.txt"); } }
-    public static bool Available { get { return System.IO.File.Exists(File); } }
-    public static bool On { get; private set; }
-
-    [System.Runtime.InteropServices.DllImport("winmm.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    static extern int mciSendString(string cmd, StringBuilder ret, int size, IntPtr cb);
-    static bool Do(string c) { return mciSendString(c, null, 0, IntPtr.Zero) == 0; }
-
-    public static void Start()
-    {
-        if (!System.IO.File.Exists(Flag)) Play();
-    }
-    static void Play()
-    {
-        On = Do("open \"" + File + "\" type mpegvideo alias a2") && Do("setaudio a2 volume to 350") && Do("play a2 repeat");
-    }
-    public static void Stop() { Do("close a2"); On = false; }
-    public static void Toggle()
-    {
-        if (On) Stop(); else Play();
-        try { if (On) Engine.Del(Flag); else System.IO.File.WriteAllText(Flag, ""); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 }
 

@@ -38,6 +38,7 @@
 - Меню и часть строк: Hlumak и Хедин.
 - Union: Gratt и другие.
 - GD3D11: [kirides](https://github.com/kirides/GD3D11) и [SaiyansKing](https://github.com/SaiyansKing/GD3D11), лицензия GPL-3.0.
+- DirectX 9: [LegacyAltRenderer](https://github.com/SaiyansKing/Gothic-LegacyAltRenderer) от SaiyansKing, лицензия MIT.
 - Инвентарь Smart Inventory: Хедин, в сборке с его разрешения. Быстрый сбор Огонька сделан по коду QuickLoot, автор Slavemaster; из его же zMiscUtils взяты быстрая еда, пропуск реплик и дневник.
 - Патч от вылета при отрисовке неба: Gratt.
 

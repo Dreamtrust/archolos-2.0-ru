@@ -184,16 +184,17 @@ class GraphicsPage : Page
         : base("Графика", installed ? "Плагины и сохранения не изменятся. Перед сменой закройте игру." : "Выберите, чем рисовать игру. Поменять можно в любой момент, этим же установщиком.", installed ? "Применить" : "Далее")
     {
         list = addons; was = installed ? cur : null; Choice = cur;
-        int y = 84;
-        foreach (var r in Render.All(addons))
+        int y = 84; var all = Render.All(addons);
+        int step = Math.Min(78, 536 / all.Count); // до 8 пунктов: с «своим рендером»
+        foreach (var r in all)
         {
             var it = r;
             var b = new RadioButton { Text = r.Text + (installed && r.Same(cur) ? "  (сейчас)" : ""), Checked = r.Same(cur), Font = new Font("Segoe UI Semibold", 10.5f), Location = new Point(24, y), AutoSize = true, ForeColor = Ui.Ink, UseMnemonic = false };
             b.CheckedChanged += delegate { if (b.Checked) { Choice = it; Pick(); } };
-            var n = new Label { Text = r.Note, ForeColor = Ui.Dim, Font = new Font("Segoe UI", 9f), Bounds = new Rectangle(43, y + 25, 380, 40) };
+            var n = new Label { Text = r.Note, ForeColor = Ui.Dim, Font = new Font("Segoe UI", 9f), Bounds = new Rectangle(43, y + 25, 380, Math.Min(40, step - 27)) };
             n.Click += delegate { b.Checked = true; };
             Controls.AddRange(new Control[] { b, n });
-            y += 78;
+            y += step;
         }
         pic.SetBounds(448, 84, 656, 410); pic.SizeMode = PictureBoxSizeMode.Zoom; pic.BackColor = Color.FromArgb(14, 11, 11);
         pic.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -208,7 +209,8 @@ class GraphicsPage : Page
     void Pick()
     {
         var a = list.FirstOrDefault(x => x.Id == Choice.Id);
-        ShowShot(pic, a != null && a.Shots.Count > 0 ? a.Shots[0] : null);
+        int i = Math.Max(0, Array.IndexOf(AddonSet.Apis, Choice.Api)); // GD3D11_1..3 — по режимам, как Apis
+        ShowShot(pic, a != null && a.Shots.Count > 0 ? a.Shots[Math.Min(i, a.Shots.Count - 1)] : null);
         text.Text = a != null ? a.Text : Choice.Note;
         if (was != null && a != null && !Choice.Same(was)) text.Text += "\r\nНастройки рендера начнутся с исходных: у режимов они разные.";
         link.Visible = a != null && a.Url != null; link.Tag = a == null ? null : a.Url;

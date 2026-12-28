@@ -1,5 +1,5 @@
-#2.0.1.6
-60924647|Data\modvdf\A2_Main.mod
+#2.0.2.0
+60941197|Data\modvdf\A2_Main.mod
 419259358|Data\modvdf\A2_Worlds.mod
 1211700191|Data\modvdf\A2_Textures.mod
 229486611|Data\modvdf\A2_Anims.mod
@@ -25,7 +25,7 @@
 1122|System\Archolos2_RU_Hardcore.ini
 1034|System\Archolos2_PL.ini
 1100|System\Archolos2_PL_Hardcore.ini
-6490|Archolos2_RU\ПРОЧТИ.txt
+6503|Archolos2_RU\ПРОЧТИ.txt
 13012|Archolos2_RU\GothicMOD-License.txt
 7360|Archolos2_RU\ThirdPartyNotices.txt
 14195|Archolos2_RU\Озвучка - авторы.txt

@@ -35,7 +35,7 @@
 - Мод: The Chronicles Of Myrtana Team.
 - Русский перевод 1.x: Myrtana Team. Озвучка: Marvin Team, руководитель Otis_Geo.
 - Официальный русский перевод 2.0: Антон «jdPhobos» Дрыгин, Александр «FPSThirty» Коптяев, Константин «Ko5o01gg» Брусняк, Владимир «MrDjaam» Котельников, Маргарита Ахромушкина.
-- Меню и часть строк: Hlumak и Хедин.
+- Часть строк меню и текста: Hlumak и Хедин.
 - Union: Gratt и другие.
 - GD3D11: [kirides](https://github.com/kirides/GD3D11) и [SaiyansKing](https://github.com/SaiyansKing/GD3D11), лицензия GPL-3.0.
 - DirectX 9: [LegacyAltRenderer](https://github.com/SaiyansKing/Gothic-LegacyAltRenderer) от SaiyansKing, лицензия MIT.

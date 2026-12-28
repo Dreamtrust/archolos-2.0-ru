@@ -1,6 +1,6 @@
-#2.0.2.0
-60941197|Data\modvdf\A2_Main.mod
-419259358|Data\modvdf\A2_Worlds.mod
+#2.0.3.0
+65441802|Data\modvdf\A2_Main.mod
+418080343|Data\modvdf\A2_Worlds.mod
 1211700191|Data\modvdf\A2_Textures.mod
 229486611|Data\modvdf\A2_Anims.mod
 58632759|Data\modvdf\A2_Meshes.mod
